@@ -100,6 +100,13 @@ th.is-filtered .th-pair .th-dropdown, th.is-filtered .th-pair .th-dropdown .dd-m
 .stats-charts--billing { grid-template-columns: 1fr; }
 .statistics-page > div[aria-live] { display: flex; flex-direction: column; gap: 24px; }
 .stats-export-hint { margin: -4px 0 12px; font-size: 12px; }
+/* 월별 합계와 증감률: 묶음 머리글(일일 사용량, 청구 요금) 아래에 같은 네 칸이 온다. 묶음 사이는 세로줄로 가른다 */
+.stats-monthly th.stats-group-head { color: var(--ink); text-align: center; }
+.stats-monthly th.stats-group-head, .stats-monthly .stats-group-start { border-left: 1px solid var(--rule); }
+/* 머리글이 두 줄이라, 길게 조회해 표가 스크롤될 때 둘째 줄이 첫 줄 아래에 붙게 한다 */
+.table-wrap .stats-monthly thead tr:first-child th { height: 34px; box-sizing: border-box; }
+.table-wrap .stats-monthly thead th.stats-group-head { box-shadow: inset 0 -1px 0 var(--rule-soft); }
+.table-wrap .stats-monthly thead tr:nth-child(2) th { top: 34px; }
 .stats-group { margin-bottom: 8px; }
 .stats-group > span { margin-right: 8px; color: var(--sub); font-size: 13px; }
 .data-table--controls th.stats-pick, .data-table td.stats-pick { width: 44px; padding-right: 0; text-align: center; }
@@ -114,6 +121,4 @@ th.is-filtered .th-pair .th-dropdown, th.is-filtered .th-pair .th-dropdown .dd-m
   .office-checkboxes { grid-template-columns: 1fr; }
   .collection-heading { flex-wrap: wrap; }
   .management-tabs p { width: 100%; margin: 0 0 8px; }
-  .stats-totals > div { border-top: 1px solid var(--rule); border-left: 0; }
-  .stats-totals > div:first-child { border-top: 0; }
 }

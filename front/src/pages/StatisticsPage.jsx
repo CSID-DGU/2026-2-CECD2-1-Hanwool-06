@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { exportUrl, request } from "../api.js";
-import { ton, won, signedPct, yLabelChars, CHART_COLORS } from "./Detail/data.js";
+import { ton, won, yLabelChars, CHART_COLORS } from "./Detail/data.js";
 import { Card, SectionTitle } from "./Detail/ui.jsx";
 import LineChart from "./Detail/LineChart.jsx";
+import MonthlyChanges from "./MonthlyChanges.jsx";
 import FileLink from "../components/FileLink.jsx";
 import Dropdown, { SelectField } from "../components/Dropdown.jsx";
 import { FilterHeader, SortHeader } from "../components/TableHeader.jsx";
@@ -160,23 +161,15 @@ export default function StatisticsPage({ data }) {
     {error && <p className="form-error" role="alert">{error}</p>}
     <div aria-live="polite" aria-busy={loading}>
       {!loading && result && <>
-        <dl className="stats-totals">
-          {!billingOnly && <div><dt>일일 사용량 합계</dt><dd>{ton(sum("usage_ton"))} 톤</dd><dd className="sub">검침 {won(sum("observation_count"))}건</dd></div>}
-          <div><dt>청구 사용량 합계</dt><dd>{ton(sum("billed_usage_ton"))} 톤</dd><dd className="sub">청구서 {won(sum("bill_count"))}건, {billedLabel}</dd></div>
-          <div><dt>청구 요금 합계</dt><dd>{won(sum("billed_won"))} 원</dd><dd className="sub">{billedLabel}{summaryBills ? `, 상세 내역이 없는 청구서 ${won(summaryBills)}건 포함` : ""}</dd></div>
-        </dl>
-        {result.note && <p className="form-hint">{result.note}</p>}
+        {result.note && <p className="form-hint">{result.note}{summaryBills ? ` 상세 내역이 없는 청구서 ${won(summaryBills)}건도 요금에 들어 있습니다.` : ""}</p>}
         <div className={`stats-charts ${billingOnly ? "stats-charts--billing" : ""}`}>
           {!billingOnly && <Card title="월별 일일 사용량"><LineChart series={[{ color: CHART_COLORS.usage, values: usageByMonth }]} xLabels={monthLabels} yUnit="톤" xUnit="연/월" formatY={ton} height={220} labelChars={labelChars} /></Card>}
-          <Card title="월별 청구 요금"><LineChart series={[{ color: CHART_COLORS.fee, values: feeByMonth }]} xLabels={monthLabels} yUnit="원" xUnit="연/월" formatY={feeFormat} height={220} labelChars={labelChars} /></Card>
+          <Card title="월별 청구 요금" right={billedLabel}><LineChart series={[{ color: CHART_COLORS.fee, values: feeByMonth }]} xLabels={monthLabels} yUnit="원" xUnit="연/월" formatY={feeFormat} height={220} labelChars={labelChars} /></Card>
         </div>
         {months.length > 0 && <section className="table-panel">
           <SectionTitle as="h2">월별 합계와 증감률</SectionTitle>
           <p className="form-hint stats-export-hint">전월·전년 같은 달의 값은 조회한 기간 밖이어도 불러와 비교합니다. 비교할 달의 값이 0이거나 없으면 비워 둡니다. 조회 기간이 달 중간에서 끊긴 달의 일일 사용량은 일부만 더한 값이라 "일부"로 표시하고 비교하지 않습니다.</p>
-          <div className="table-wrap"><table className="data-table"><caption className="sr-only">월별 합계와 전월·전년 같은 달 대비 증감률</caption>
-            <thead><tr><th>월</th>{!billingOnly && <><th className="num">일일 사용량 (톤)</th><th className="num">전월 대비</th><th className="num">전년 같은 달 대비</th><th className="num">전년 같은 달 (톤)</th></>}<th className="num">청구 요금 (원)</th><th className="num">전월 대비</th><th className="num">전년 같은 달 대비</th><th className="num">전년 같은 달 (원)</th></tr></thead>
-            <tbody>{months.map((month, i) => <tr key={month}><td>{month}</td>{!billingOnly && <><td className="num">{ton(usageByMonth[i])}{usageChanges[i].partial && <small>일부</small>}</td><td className="num">{signedPct(usageChanges[i].mom)}</td><td className="num">{signedPct(usageChanges[i].yoy)}</td><td className="num">{ton(usageChanges[i].yoyBase)}</td></>}<td className="num">{won(feeByMonth[i])}</td><td className="num">{signedPct(feeChanges[i].mom)}</td><td className="num">{signedPct(feeChanges[i].yoy)}</td><td className="num">{won(feeChanges[i].yoyBase)}</td></tr>)}</tbody>
-          </table></div>
+          <MonthlyChanges months={months} usage={usageChanges} fee={feeChanges} billingOnly={billingOnly} />
         </section>}
         <section className="table-panel">
           <SectionTitle as="h2" right={<>

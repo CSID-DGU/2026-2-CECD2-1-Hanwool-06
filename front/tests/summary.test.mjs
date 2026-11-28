@@ -168,6 +168,22 @@ test("the bill compares the same month over five years by usage and by amount", 
   });
 });
 
+// "전월 대비"가 두 번 나와 어느 값의 증감률인지 알 수 없었다. 사용량과 요금을 묶음으로 나누고, 묶음 머리글에 이름과 단위를 한 번만 적는다.
+test("the monthly table groups its columns under usage and amount, each named once with its unit", async () => {
+  await rendering(async (render) => {
+    const row = (value, mom, yoy, yoyBase, partial = false) => ({ value, mom, yoy, yoyBase, partial });
+    const props = { months: ["2026-10", "2026-11"], usage: [row(100, null, 25, 80), row(50, null, null, 56, true)], fee: [row(1000, -13.2, 0, 1000), row(1200, 20, -4.4, 1255)] };
+    const html = await render("/src/pages/MonthlyChanges.jsx", props);
+    assert.match(html, /<th rowSpan="2">월<\/th><th colSpan="4"[^>]*>일일 사용량 \(톤\)<\/th><th colSpan="4"[^>]*>청구 요금 \(원\)<\/th>/);
+    assert.equal(html.match(/>전월 대비</g).length, 2);          // 묶음마다 한 번, 그 묶음의 머리글 아래에
+    assert.doesNotMatch(html, /전년 같은 달 \((톤|원)\)/);       // 단위는 묶음 머리글에만
+    assert.match(html, /<td class="num stats-group-start">50<small>일부<\/small><\/td><td class="num">—<\/td><td class="num">—<\/td><td class="num">56<\/td>/);
+    assert.match(html, /<td class="num stats-group-start">1,200<\/td><td class="num">\+20\.0%<\/td><td class="num">-4\.4%<\/td><td class="num">1,255<\/td>/);
+    const billing = await render("/src/pages/MonthlyChanges.jsx", { ...props, billingOnly: true });
+    assert.doesNotMatch(billing, /일일 사용량/);                  // 청구 전용만 조회하면 요금 묶음만
+  });
+});
+
 test("the meter list has a checkbox per row and a sum row for usage or paid amount", async () => {
   await rendering(async (render) => {
     const stations = [
