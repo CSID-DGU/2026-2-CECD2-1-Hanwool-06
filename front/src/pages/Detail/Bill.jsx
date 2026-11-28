@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { won, signedPct, pct1, billAccounts, billGroundwater, billLabel, billNoticeNumber, billUsage, billWindow, CHART_COLORS } from "./data";
 import { EmptyNote, SectionTitle } from "./ui";
 import LineChart from "./LineChart";
+import { compactWonFormatter } from "../statisticsData.js";
 import { pdfUrl } from "../../api.js";
 import FileLink from "../../components/FileLink.jsx";
 import { SelectField } from "../../components/Dropdown.jsx";
@@ -46,12 +47,13 @@ function BillContent({ station, line }) {
     labels: window.map((b) => b.ym.slice(2).replace("-", "/")),
   };
 
-  // 최근 5년 동월 비교
+  // 최근 5년 동월 비교: 같은 달의 사용량과 요금을 나란히 본다(사용량은 비슷한데 요금만 달라진 달을 찾는다)
   const YOY_N = 5;
   const mm = String(bill.month).padStart(2, "0");
   const yoyYears = Array.from({ length: YOY_N }, (_, k) => bill.year - (YOY_N - 1) + k);
   const yoyLabels = yoyYears.map((y) => `${String(y).slice(2)}/${mm}`);
-  const yoyValues = yoyYears.map((y) => { const found = y === bill.year ? bill : comparisonBills.find((b) => b.year === y && b.month === bill.month); return found ? usageOf(found) : null; });
+  const sameMonth = (y) => (y === bill.year ? bill : comparisonBills.find((b) => b.year === y && b.month === bill.month));
+  const yoyValues = yoyYears.map((y) => { const found = sameMonth(y); return found ? usageOf(found) : null; });
   const cur = usageOf(bill);
   const prevYearVal = yoyValues[YOY_N - 2];
   const dPrev = cur != null && prevYearVal ? pct1(cur - prevYearVal, prevYearVal) : null;
@@ -59,17 +61,10 @@ function BillContent({ station, line }) {
   const avgHist = histVals.length ? histVals.reduce((a, b) => a + b, 0) / histVals.length : null;
   const dAvg = cur != null && avgHist ? pct1(cur - avgHist, avgHist) : null;
 
-  // 계절별 추이: 청구(납기) 월이 역마다 홀/짝으로 갈려서 실제 데이터에서 추출(하드코딩 X). 월별 전기간 평균
-  const billMonths = [...new Set(comparisonBills.map((b) => b.month))].sort((a, b) => a - b);
-  const seasonValues = billMonths.map((m) => {
-    const vs = comparisonBills.filter((b) => b.month === m).map(usageOf).filter((v) => v != null);
-    return vs.length ? Math.round(vs.reduce((a, b) => a + b, 0) / vs.length) : null;
-  });
-  const seasonLabels = billMonths.map((m) => String(m));
-  const seasonYrs = comparisonBills.map((b) => b.year);
-  const seasonYmin = Math.min(...seasonYrs);
-  const seasonYmax = Math.max(...seasonYrs);
-  const seasonYears = seasonYmin === seasonYmax ? `${seasonYmin}년` : `${seasonYmin}~${seasonYmax}년 평균`;
+  // 같은 달의 요금(납부금액, 없으면 부과금액). 위의 사용량과 같은 5년이다.
+  const feeValues = yoyYears.map((y) => { const found = sameMonth(y); return found ? found.납부금액 ?? found.부과금액 ?? null : null; });
+  const prevYearFee = feeValues[YOY_N - 2];
+  const dFee = payment != null && prevYearFee ? pct1(payment - prevYearFee, prevYearFee) : null;
 
   const 상수도계 = bill.상수도_합계 ??
     (bill.상수도_기본료 != null && bill.상수도_사용료 != null ? bill.상수도_기본료 + bill.상수도_사용료 : null);
@@ -138,7 +133,7 @@ function BillContent({ station, line }) {
           {accounts.length ? <>
             <ul>{accounts.map((account) => <li key={account.은행}><span>{account.은행}</span><b>{account.계좌}</b></li>)}</ul>
             <small>예금주 서울아리수. 입금액이 청구 금액과 같아야 수납됩니다. 아리수 상세 화면에서 읽은 계좌이니 납부 전에 원본과 한 번 더 확인하세요.</small>
-          </> : <small>이 청구서에서는 입금계좌를 읽지 못했습니다. 계좌는 정보 업데이트 때 아리수 상세 화면에서 읽으며, 최근 두세 달의 청구서부터 채워집니다.</small>}
+          </> : <small>이 청구서에는 아직 입금계좌 정보가 없습니다. 정보 업데이트나 매일 08시 자동 수집 때 아리수 상세 화면에서 읽어 오며, 최근 두세 달의 청구서부터 채워집니다.</small>}
         </div>
 
         <table className="dt-bill-grid">
@@ -255,8 +250,8 @@ function BillContent({ station, line }) {
 
       </div>
 
-      {/* 사용량 비교 차트 */}
-      {groundwater.usage != null && <p className="form-hint">아래 차트는 상·하수도 사용량 기준이며 지하수는 포함하지 않습니다.</p>}
+      {/* 사용량·요금 비교 차트 */}
+      {groundwater.usage != null && <p className="form-hint">아래 사용량 차트는 상·하수도 사용량 기준이며 지하수는 포함하지 않습니다.</p>}
       <div className="dt-bill-charts">
         <div>
           <SectionTitle>최근 1년간 사용량</SectionTitle>
@@ -275,7 +270,7 @@ function BillContent({ station, line }) {
 
         <div>
           <SectionTitle right={<span>전년 대비 <b>{signedPct(dPrev, "–")}</b>, 이전 {histVals.length}개년 평균 대비 <b>{signedPct(dAvg, "–")}</b></span>}>
-            최근 5년 동월 비교
+            최근 5년 동월 사용량
           </SectionTitle>
           <div>
             <LineChart
@@ -293,18 +288,18 @@ function BillContent({ station, line }) {
         </div>
 
         <div>
-          <SectionTitle right={seasonYears}>청구월별 평균 사용량</SectionTitle>
+          <SectionTitle right={<span>전년 대비 <b>{signedPct(dFee, "–")}</b></span>}>최근 5년 동월 요금</SectionTitle>
           <div>
             <LineChart
-              series={[{ color: CHART_COLORS.usage, values: seasonValues, fill: true }]}
-              xLabels={seasonLabels}
+              series={[{ color: CHART_COLORS.fee, values: feeValues, fill: true }]}
+              xLabels={yoyLabels}
               height={185}
               labelEvery={1}
               showValues
               formatValue={won}
-              formatY={won}
-              yUnit="톤"
-              xUnit="월"
+              formatY={compactWonFormatter(feeValues)}
+              yUnit="원"
+              xUnit="연/월"
             />
           </div>
         </div>

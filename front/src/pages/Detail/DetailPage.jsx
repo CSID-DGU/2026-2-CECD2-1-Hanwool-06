@@ -170,7 +170,7 @@ function RiskPanel({ line, requestedDate, readings = [], latestRisk, today }) {
 }
 
 // 주의·경고 날이 실제로 상수도 이상이었는지 사람이 남긴다. 나중에 모델을 고칠 때 쓸 정답 자료다.
-// 비고(선택)에는 확인한 내용이나 결과를 바꾼 까닭을 적고, 결과를 누르면 함께 저장된다. 바꾼 이력은 접어서 보여 준다(실증, 당산).
+// 비고(선택)에는 확인한 내용이나 결과를 바꾼 이유를 적고, 결과를 누르면 함께 저장된다. 바꾼 이력은 접어서 보여 준다(실증, 당산).
 function RiskLabel({ meterId, date, saved, loadError, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -185,7 +185,7 @@ function RiskLabel({ meterId, date, saved, loadError, onSaved }) {
   const history = saved?.history || [];
   return <div className="dt-risk-label">
     <p id="risk-label-title">실제로 상수도에 이상이 있었나요?</p>
-    <label className="dt-risk-note">비고 (선택)<input type="text" maxLength={300} value={note} disabled={busy} onChange={(e) => setNote(e.target.value)} placeholder="확인한 내용이나 결과를 바꾼 까닭" /></label>
+    <label className="dt-risk-note">비고 (선택)<input type="text" maxLength={300} value={note} disabled={busy} onChange={(e) => setNote(e.target.value)} placeholder="확인한 내용이나 결과를 바꾼 이유" /></label>
     <div role="group" aria-labelledby="risk-label-title">{Object.entries(RISK_LABELS).map(([value, text]) =>
       <button key={value} type="button" className="secondary-button" aria-pressed={saved?.label === value} disabled={busy} onClick={() => choose(value)}>{text}</button>)}</div>
     <small>{saved ? `${saved.user_name} · ${collectionTime(saved.updated_at)}에 남김${saved.note ? ` · 비고: ${saved.note}` : ""}` : "비고를 적었다면 결과를 누를 때 함께 저장됩니다."}</small>

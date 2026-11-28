@@ -149,8 +149,22 @@ test("the bill shows the deposit accounts read from that bill, and says so when 
     assert.match(withAccounts, /예금주 서울아리수/);
     // 계좌를 읽지 못한 청구서에는 다른 청구서의 계좌를 대신 보이지 않고, 없다고 알린다
     const without = await render("/src/pages/Detail/DetailPage.jsx", { data: data([bill("2026-09", { 입금전용계좌: accounts }), bill("2026-10")]), hash: "#/detail?meter=a" });
-    assert.match(without, /이 청구서에서는 입금계좌를 읽지 못했습니다/);
+    assert.match(without, /이 청구서에는 아직 입금계좌 정보가 없습니다/);   // "읽지 못했습니다"는 오류로 읽혔다
+    assert.match(without, /정보 업데이트/);
     assert.doesNotMatch(without, /561-000-00000001/);
+  });
+});
+
+// 같은 달의 사용량과 요금을 5년 치 나란히 본다(사용량은 비슷한데 요금만 달라진 달을 찾는다). 청구월별 평균 그래프를 대신한다.
+test("the bill compares the same month over five years by usage and by amount", async () => {
+  await rendering(async (render) => {
+    const bill = (ym, amount, usage) => ({ id: `a:${ym}:정기분`, ym, year: Number(ym.slice(0, 4)), month: Number(ym.slice(5)), gubun: "정기분", 납부금액: amount, 사용량: usage });
+    const data = { meters: [{ id: "a", customer_number: "000000001", station_id: "s", station_name: "테스트역", line: "1", provider: "arisu", active: 1, daily_enabled: 0 }],
+      bills: { a: { bills: [bill("2025-10", 1000, 10), bill("2026-10", 1500, 10)] } }, daily: {}, risk: {}, status: {} };
+    const page = await render("/src/pages/Detail/DetailPage.jsx", { data, hash: "#/detail?meter=a" });
+    assert.match(page, /최근 5년 동월 사용량/);
+    assert.match(page, /최근 5년 동월 요금.*전년 대비 <b>\+50\.0%<\/b>/s);   // 사용량은 그대로인데 요금은 50% 늘었다
+    assert.doesNotMatch(page, /청구월별 평균 사용량/);
   });
 });
 
