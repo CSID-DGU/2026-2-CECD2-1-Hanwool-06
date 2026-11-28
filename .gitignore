@@ -86,3 +86,6 @@ front/public/daily.json
 
 # 허용 IP 목록은 서버(/etc/nginx/water-allow.conf)에만 둔다. 예시 파일만 올린다
 /deploy/nginx/water-allow.conf
+
+# 실증 검토 자료·작업 기록(평가 원문 요약, 화면 사진, 커밋 도구). 공개 저장소에 올리지 않는다
+/outputs/
