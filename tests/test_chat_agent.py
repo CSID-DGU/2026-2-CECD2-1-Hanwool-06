@@ -573,6 +573,19 @@ class ChatAgentTest(unittest.TestCase):
         result = self.run_agent('사용량은 왜 늘었어?')
         self.assertEqual([source['id'] for source in result['sources']], ['s1'])
 
+    def test_arisu_followup_survives_naming_a_station_after_an_overview(self):
+        # 태릉의 실제 대화: "아리수 누수위험은 어때?"(역 지정 없음) 뒤에 "사가정역은 왜 주의야?".
+        # 역이 정해지면 문맥은 새로 시작하지만, 직전 답이 아리수 값이었다는 것은 이어져야 한다.
+        self.arisu_kit()
+        self.conversation['context'] = {'stations': [], 'line': None, 'topic': 'arisu', 'meters': {}}
+        both = answer(answer='아리수 누수위험 주의는 2026-08-31 12:00 기준 아리수 자체 표시값이며 이유는 제공되지 않습니다. 일일 판정은 2026-08-31 경고입니다.',
+                      source_ids=['s1', 's2'])
+        self.responses = [response(route(intent='CAUSE_ANALYSIS')), response(output=[tool()]), response(both)]
+        result = self.run_agent('동부역은 왜 주의야?')
+        self.assertEqual(self.kit.execute.call_args_list[0].args[0], 'get_arisu_status')
+        self.assertEqual(self.kit.execute.call_args_list[0].args[1]['station'], '동부역')
+        self.assertEqual([source['id'] for source in result['sources']], ['s1', 's2'])
+
     def test_meter_status_question_gets_the_arisu_status_and_still_needs_the_daily_verdict(self):
         # 태릉: "계량기 상태" 질문에 확인된 자료가 없다고 답했다(역 상세의 아리수 카드에는 11/17 12시 '정상')
         self.arisu_kit()

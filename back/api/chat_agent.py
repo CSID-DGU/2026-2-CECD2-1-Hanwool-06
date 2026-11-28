@@ -1077,9 +1077,11 @@ def _run(client, message, conversation, deadline, progress=_no_progress):
         return _result(_clarification(route), route), context
     from back.rag.tools import ChatTools, TOOL_SCHEMAS
     previous_stations = context.get('stations', [context['station']] if context.get('station') else [])
+    # 직전 답이 아리수 값이었는지는 역이 바뀌어 문맥을 새로 시작해도 이어진다. 실증의 실제 대화가
+    # "아리수 누수위험은 어때?"(역 지정 없음) 뒤의 "사가정역은 왜 주의야?"였다.
+    carried = context.get('topic') == 'arisu'
     if previous_stations != route.stations or context.get('line') != route.line:
         context = {}
-    carried = context.get('topic') == 'arisu'   # 같은 역을 잇는 질문이고 직전 답이 아리수 값이었다
     context.update(stations=route.stations, line=route.line)
     context.pop('station', None)
     if route.date:
