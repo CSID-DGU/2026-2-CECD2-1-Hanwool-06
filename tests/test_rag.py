@@ -37,6 +37,8 @@ class RagTest(unittest.TestCase):
         self.assertEqual((source['kind'], source['href'], source['label']), ('manual', None, top['title']))
         # 판정 기준도 도움말에서 찾는다
         self.assertIn('상위 3%', json.dumps(self.tools.execute('search_manuals', {'query': '주의 경고 판정 기준 정상 범위'}), ensure_ascii=False))
+        # 인근 사업소의 역이 왜 조회만 되는지도 도움말에서 찾는다(back/api/neighbors.py)
+        self.assertIn('인근 사업소(조회 전용)', json.dumps(self.tools.execute('search_manuals', {'query': '인근 사업소 역은 왜 조회만 돼'}), ensure_ascii=False))
         # 사업소 계정에는 총괄·서버 관리자용 도움말(사용자 관리)을 주지 않는다
         users = '사용자 추가 초기 비밀번호 담당 사업소'
         self.assertNotIn('도움말: 사용자 관리', json.dumps(self.tools.execute('search_manuals', {'query': users}), ensure_ascii=False))
