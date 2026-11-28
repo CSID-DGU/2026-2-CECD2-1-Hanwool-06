@@ -23,6 +23,14 @@ export function testMailChoices(summary) {
   { value: "", label: "기본 시험 문구 (이상징후 내용 없이)" }];
 }
 
+// 원인 분석 버튼의 글자와, 누르면 저장된 분석을 두고 새로 분석할지(refresh).
+// cause: 이 창에서 받은 분석 상태({ loading } | { data } | { error }), savedAt: 서버에 저장된 분석의 시각(업무 요약 항목의 analysis_saved_at).
+// 결과를 본 뒤에 누르는 "다시 분석"만 새로 분석한다. 실패한 뒤에 누르는 것은 재시도라 저장된 분석을 덮어쓰지 않는다.
+export function causeAction(cause, savedAt) {
+  if (cause?.loading) return { label: "분석 중…", refresh: false };
+  return { label: cause ? "다시 분석" : savedAt ? "저장된 분석 보기" : "원인 분석", refresh: Boolean(cause?.data && !cause.data.error) };
+}
+
 // 아리수 카드가 누수위험 주의·경고이거나 계량기 장애인 계량기(경고, 주의, 장애 순). 일일 위험도와 다른 지표라 업무 요약에서 따로 보인다.
 // arisu: /api/data의 계량기별 아리수 카드, stations: 같은 응답의 계량기별 이름.
 export function arisuAlerts(arisu, stations = {}) {

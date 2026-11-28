@@ -106,6 +106,18 @@ test("a table sums the picked rows, or every shown row when none is picked", () 
   assert.deepEqual(pickedSum(rows, new Set(["c"]), key, ["usage"]).totals, { usage: null });
 });
 
+// 원인 분석은 저장된다. 저장된 것이 있으면 그것을 열고, 결과를 본 뒤에 다시 누르면 새로 분석한다.
+import { causeAction } from "../src/summary.js";
+test("the cause button opens a saved analysis first and re-runs only after a result is shown", () => {
+  assert.deepEqual(causeAction(undefined, null), { label: "원인 분석", refresh: false });
+  assert.deepEqual(causeAction(undefined, "2026-11-20T05:03:00+00:00"), { label: "저장된 분석 보기", refresh: false });
+  assert.deepEqual(causeAction({ loading: true }, null), { label: "분석 중…", refresh: false });
+  assert.deepEqual(causeAction({ data: { primary_cause: "누수" } }, null), { label: "다시 분석", refresh: true });
+  // 실패한 뒤 다시 누르는 것은 재시도다. 저장된 분석을 덮어쓰지 않는다.
+  assert.deepEqual(causeAction({ error: "연결 실패" }, null), { label: "다시 분석", refresh: false });
+  assert.deepEqual(causeAction({ data: { error: "서비스 준비 중" } }, null), { label: "다시 분석", refresh: false });
+});
+
 // 화면 조각을 실제로 그려 확인한다(상세 화면 테스트와 같은 방식).
 async function rendering(run) {
   const { createServer } = await import("vite");

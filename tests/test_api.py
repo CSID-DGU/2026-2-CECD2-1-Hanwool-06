@@ -1087,6 +1087,46 @@ class ApplicationTest(unittest.TestCase):
         self.assertIn('서비스 운영 담당자에게 문의하세요', message)
         self.assertNotIn('OPENAI_API_KEY', message)
 
+    def test_a_cause_analysis_is_kept_and_shared_within_the_scope_until_someone_runs_it_again(self):
+        # 실증(5): 원인 분석을 다시 열면 매번 새 답이 나왔다. 한 번 분석한 그날 그 계량기의 결과는 저장해, 같은 권한의 누구에게나 같은 내용을 보여 준다.
+        root = self.login()
+        self.create_manager()
+        manager = TestClient(main.app, base_url='http://localhost')
+        self.login(manager, 'staff@example.com', 'ManagerPass!234')
+        answers = iter(['첫 분석입니다.', '다시 한 분석입니다.', '값이 바뀐 뒤의 분석입니다.'])
+        service = Mock()
+        service.responses.create.side_effect = lambda **kwargs: Mock(output_text=json.dumps({'primary_cause': next(answers)}, ensure_ascii=False))
+        body = {'meter_id': '000000001', 'date': '2026-08-31'}
+        saved_item = lambda: next(item for item in self.client.get('/api/summary', params={'date': '2026-08-31'}).json()['items'] if item['meter_id'] == '000000001')
+        with patch.object(config, 'OPENAI_API_KEY', 'mock'), patch.object(main.agent, 'OpenAI', return_value=service):
+            self.assertIsNone(saved_item()['analysis_saved_at'])
+            first = self.client.post('/api/analyze', json=body).json()
+            self.assertEqual((first['analysis']['primary_cause'], first['saved']['by']), ('첫 분석입니다.', root['name']))
+            # 같은 사업소의 다른 담당자가 열어도 같은 내용이고, 모델을 다시 부르지 않는다
+            again = manager.post('/api/analyze', json=body).json()
+            self.assertEqual((again['analysis'], again['saved'], again['generated_by']), (first['analysis'], first['saved'], first['generated_by']))
+            self.assertEqual(service.responses.create.call_count, 1)
+            self.assertEqual(saved_item()['analysis_saved_at'], first['saved']['at'])   # 업무 요약이 저장된 분석이 있다고 알린다
+            # 다시 분석하면 새 결과로 바뀐다
+            redo = manager.post('/api/analyze', json=body | {'refresh': True}).json()
+            self.assertEqual((redo['analysis']['primary_cause'], redo['saved']['by']), ('다시 한 분석입니다.', '담당자'))
+            self.assertEqual(self.client.post('/api/analyze', json=body).json()['analysis']['primary_cause'], '다시 한 분석입니다.')
+            # 판정이나 사용량이 바뀌면 저장된 분석은 옛 값의 것이라 쓰지 않는다
+            catalog.data_sources.return_value[1]['000000001'][0].update(actual=30, residual=20)
+            self.assertIsNone(saved_item()['analysis_saved_at'])
+            self.assertEqual(self.client.post('/api/analyze', json=body).json()['analysis']['primary_cause'], '값이 바뀐 뒤의 분석입니다.')
+            self.assertEqual(service.responses.create.call_count, 3)
+            # 실패한 분석은 저장하지 않고, 저장돼 있던 분석도 그대로 둔다
+            service.responses.create.side_effect = TimeoutError
+            failed = self.client.post('/api/analyze', json=body | {'refresh': True}).json()
+            self.assertIn('error', failed['analysis'])
+            self.assertNotIn('saved', failed)
+            self.assertEqual(self.client.post('/api/analyze', json=body).json()['analysis']['primary_cause'], '값이 바뀐 뒤의 분석입니다.')
+        with db.connect() as c:   # 저장된 분석을 다시 여는 것은 한 시간 20회 제한에 넣지 않는다
+            self.assertEqual(c.execute("SELECT count(*) FROM audit_log WHERE action='analyze_attempt'").fetchone()[0], 4)
+        self.assertEqual(manager.post('/api/analyze', json={'meter_id': '000000002', 'date': '2026-08-31'}).status_code, 404)   # 권한 밖 계량기
+        manager.close()
+
     def test_slow_analysis_ends_with_a_message_inside_the_proxy_time_limit(self):
         self.login()
         service = Mock()
@@ -1104,7 +1144,7 @@ class ApplicationTest(unittest.TestCase):
             for stored, shown in (('동부역', '동부역'), ('동부역2', '동부역 2호선')):
                 with db.connect() as c:
                     c.execute("UPDATE meters SET display_name=? WHERE id='000000001'", (stored,))
-                self.client.post('/api/analyze', json={'meter_id': '000000001'})
+                self.client.post('/api/analyze', json={'meter_id': '000000001', 'refresh': True})   # 저장된 분석이 있어도 모델에 다시 보낸다
                 self.assertEqual(json.loads(service.responses.create.call_args.kwargs['input'])['facts']['역명'], shown)
         self.assertIn('facts.역명 그대로', service.responses.create.call_args.kwargs['instructions'])
 
@@ -1248,9 +1288,9 @@ class ApplicationTest(unittest.TestCase):
             service.responses.create.return_value.output_text = json.dumps(valid, ensure_ascii=False)
             response = self.client.post('/api/analyze', json={'meter_id': '000000001'}).json()
             self.assertEqual(response['analysis'], valid)
-            # A single sentence still shows, as a one-step list.
+            # A single sentence still shows, as a one-step list. (The analysis above is saved, so ask for a fresh one.)
             service.responses.create.return_value.output_text = json.dumps(valid | {'recommendation': '원자료를 확인하세요.'}, ensure_ascii=False)
-            response = self.client.post('/api/analyze', json={'meter_id': '000000001'}).json()
+            response = self.client.post('/api/analyze', json={'meter_id': '000000001', 'refresh': True}).json()
             self.assertEqual(response['analysis']['recommendation'], ['원자료를 확인하세요.'])
         sent = service.responses.create.call_args.kwargs['input']
         self.assertNotIn('000000001', sent)   # customer numbers never leave the application

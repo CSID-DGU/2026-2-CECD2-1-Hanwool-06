@@ -127,7 +127,8 @@ export const getCollection = () => request("/collection");
 export const startCollection = (meter_id) => request("/collection", { method: "POST", body: meter_id ? { meter_id } : {} });
 export const getSummary = (date) => request(`/summary?${new URLSearchParams(date ? { date } : {})}`);
 export const getChatStatus = (signal) => request("/chat/status", { signal });
-export const analyzeCause = (meter_id, date) => request("/analyze", { method: "POST", body: { meter_id, date } });
+// refresh: 저장된 분석이 있어도 새로 분석한다(없으면 저장된 분석을 그대로 돌려받는다).
+export const analyzeCause = (meter_id, date, refresh = false) => request("/analyze", { method: "POST", body: { meter_id, date, ...(refresh ? { refresh: true } : {}) } });
 export const sendAlert = (meter_id, date) => request("/alert", { method: "POST", body: { meter_id, date } });
 // 서버 관리자가 본인 계정 주소로 보내는 시험 메일(받는 사람은 서버가 정한다).
 // 계량기와 날짜를 주면 그 주의·경고의 알림과 같은 내용을, 주지 않으면 기본 시험 문구를 보낸다.

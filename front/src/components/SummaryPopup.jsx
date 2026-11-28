@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { analyzeCause, getSummary, sendAlert } from "../api.js";
 import { detailHref, ton, signedPct, SEVERITY_TONE } from "../pages/Detail/data.js";
-import { arisuAlerts, mailResult, withLine } from "../summary.js";
+import { arisuAlerts, causeAction, mailResult, withLine } from "../summary.js";
+import { collectionTime } from "../collection.js";
 import RiskBadge from "../pages/Dashboard/components/RiskBadge.jsx";
 import "./agent.css";
 
@@ -17,11 +18,12 @@ const taskKey = (meterId, day) => `${meterId}|${day}`;
 export default function SummaryPopup({ open, date, arisu, stations, onClose }) {
   const [causes, setCauses] = useState({});
   const [mails, setMails] = useState({});
-  async function analyze(meterId, day) {
+  // refresh: 저장된 분석을 두고 새로 분석한다(결과를 본 뒤 누른 "다시 분석"). saved: 서버에 저장된 시각과 분석한 사람.
+  async function analyze(meterId, day, refresh = false) {
     const key = taskKey(meterId, day);
     const save = (cause) => setCauses((current) => ({ ...current, [key]: cause }));
     save({ loading: true });
-    try { const result = await analyzeCause(meterId, day); save({ data: result.analysis || result }); }
+    try { const result = await analyzeCause(meterId, day, refresh); save({ data: result.analysis || result, saved: result.saved }); }
     catch (e) { save({ error: e.message }); }
   }
   async function sendMail(meterId, day) {
@@ -112,6 +114,7 @@ const dataReason = (item) => item.reason === "값 그대로" ? `원격검침 값
 function AnomalyItem({ item, date, tasks, onClose }) {
   const cause = tasks.causes[taskKey(item.meter_id, date)];
   const mail = tasks.mails[taskKey(item.meter_id, date)];
+  const action = causeAction(cause, item.analysis_saved_at);
   const dataError = item.likely_data_error || item.심각도 === "자료 확인";
   const tone = dataError ? "unknown" : SEVERITY_TONE[item.심각도] || "unknown";
   function alert() {
@@ -125,7 +128,7 @@ function AnomalyItem({ item, date, tasks, onClose }) {
       <span>{dataError ? `${dataReason(item)} 위험도를 계산하지 않았습니다.` : <>예측 대비 <strong>{signedPct(item.pct, "비율 없음")}</strong> ({ton(item.error_ton)}톤)</>}</span>
     </div>
     {!dataError && <div className="ag-item-btns">
-      <button type="button" className="secondary-button" disabled={cause?.loading || !item.meter_id} onClick={() => tasks.analyze(item.meter_id, date)}>{cause?.loading ? "분석 중…" : cause ? "다시 분석" : "원인 분석"}</button>
+      <button type="button" className="secondary-button" disabled={cause?.loading || !item.meter_id} onClick={() => tasks.analyze(item.meter_id, date, action.refresh)}>{action.label}</button>
       <button type="button" className="secondary-button" disabled={mail?.loading || !item.meter_id} onClick={alert}>{mail?.loading ? "보내는 중…" : "담당자에게 메일"}</button>
     </div>}
     {mail?.loading && <Working text="메일을 보내고 있습니다. 이 창을 닫아도 계속됩니다." />}
@@ -176,6 +179,8 @@ function CauseResult({ cause }) {
         </>
       ) : null}
       <p className="form-hint">AI가 추정한 내용입니다. 실제 원인은 현장에서 확인하세요.</p>
+      {/* 분석은 저장돼, 같은 권한의 담당자가 다시 열어도 같은 내용을 본다(실증: 열 때마다 답이 달랐다) */}
+      {cause.saved && <p className="form-hint">{collectionTime(cause.saved.at)}{cause.saved.by ? ` ${cause.saved.by} 님이` : "에"} 분석해 저장한 결과입니다. 다시 분석을 누르면 새 결과로 바뀝니다.</p>}
     </div>
   );
 }

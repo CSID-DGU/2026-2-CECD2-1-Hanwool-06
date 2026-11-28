@@ -70,6 +70,10 @@ def init_db():
           meter_id TEXT NOT NULL REFERENCES meters(id),date TEXT NOT NULL,
           label TEXT NOT NULL CHECK(label IN ('anomaly','normal','unknown')),severity TEXT NOT NULL,
           user_id INTEGER NOT NULL REFERENCES users(id),updated_at TEXT NOT NULL,PRIMARY KEY(meter_id,date));
+        -- 그날 그 계량기의 원인 분석 결과. facts(분석이 본 판정·사용량·예측)가 지금과 다르면 옛 값의 분석이라 쓰지 않는다.
+        CREATE TABLE IF NOT EXISTS cause_analyses(
+          meter_id TEXT NOT NULL,date TEXT NOT NULL,facts TEXT NOT NULL,analysis TEXT NOT NULL,generated_by TEXT NOT NULL,
+          user_id INTEGER,created_at TEXT NOT NULL,PRIMARY KEY(meter_id,date));
         CREATE TABLE IF NOT EXISTS collection_jobs(
           id INTEGER PRIMARY KEY,status TEXT NOT NULL,trigger TEXT NOT NULL,actor_id INTEGER REFERENCES users(id),
           created_at TEXT NOT NULL,started_at TEXT,finished_at TEXT);
