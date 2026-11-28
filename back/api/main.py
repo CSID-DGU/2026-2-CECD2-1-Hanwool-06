@@ -800,7 +800,7 @@ def parse_meter_ids(value):
     return set(ids)
 
 
-def export_rows(user, kind, start=None, end=None, office_id=None, line=None, meter_id=None, meter_ids=None):
+def export_rows(user, kind, start=None, end=None, office_id=None, line=None, meter_id=None, meter_ids=None, station_id=None):
     if kind not in ('usage', 'bills'):
         raise HTTPException(422, 'kind는 usage 또는 bills여야 합니다.')
     start, end = checked_date(start or '2000-01-01'), checked_date(end or today().isoformat())
@@ -816,12 +816,14 @@ def export_rows(user, kind, start=None, end=None, office_id=None, line=None, met
         # A meter outside the caller's scope is indistinguishable from a missing one.
         if wanted is not None and not wanted <= {m['id'] for m in available}:
             raise HTTPException(404, '계량기를 찾을 수 없습니다.')
+        # 권한 밖의 역은 available에 없어서, 없는 역과 똑같이 빈 결과가 된다.
         selected = [m for m in available if (not office_id or m['office_id'] == office_id) and (not line or m['line'] == line) and (not meter_id or m['id'] == meter_id)
-                    and (wanted is None or m['id'] in wanted)]
+                    and (not station_id or m['station_id'] == station_id) and (wanted is None or m['id'] in wanted)]
         daily, _ = catalog.data_sources() if kind == 'usage' else ({}, {})
         rows = []
         for m in selected:
-            meta = {'계량기ID': m['id'], '고객번호': m['customer_number'], '역명': m['display_name'], '사업소ID': m['office_id'], '영업사업소': m['office_name'], '호선': m['line'], '사용목적': m['purpose']}
+            meta = {'계량기ID': m['id'], '고객번호': m['customer_number'], '역명': m['display_name'], '사업소ID': m['office_id'], '영업사업소': m['office_name'], '호선': m['line'], '사용목적': m['purpose'],
+                    '_역ID': m['station_id'], '_역': m['station_name']}   # 통계가 역 단위로 묶을 때 쓴다
             if kind == 'usage':
                 if m['provider'] != 'arisu' or not m['daily_enabled']:
                     continue
@@ -847,33 +849,44 @@ def export_filename(kind, meter=None, start=None, end=None):
 
 @app.get('/api/export.xlsx')
 def export(kind: str = 'usage', start: str | None = None, end: str | None = None, office_id: str | None = None, line: str | None = None, meter_id: str | None = None,
-           meter_ids: str | None = None, dl: str | None = None, user=Depends(auth.current_user)):
-    rows = [{k: v for k, v in row.items() if not k.startswith('_')} for row in export_rows(user, kind, start, end, office_id, line, meter_id, meter_ids)]
+           meter_ids: str | None = None, station_id: str | None = None, dl: str | None = None, user=Depends(auth.current_user)):
+    rows = [{k: v for k, v in row.items() if not k.startswith('_')} for row in export_rows(user, kind, start, end, office_id, line, meter_id, meter_ids, station_id)]
     with db.connect() as c:
         meter = get_meter(c, meter_id, user) if meter_id else None
     name = quote(export_filename(kind, meter, start, end), safe='')
     return mark_download(Response(documents.export_xlsx(rows), media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers={'Content-Disposition': f"attachment; filename=water-{kind}.xlsx; filename*=UTF-8''{name}"}), dl)
 
 
+# 통계를 묶는 단위: 사업소·호선(기본), 그 안의 역, 그 안의 계량기. 실증(화곡): 역별 월 총사용량을 찾고 싶다.
+STAT_GROUPS = {'line': (), 'station': ('_역ID',), 'meter': ('_역ID', '계량기ID')}
+
+
 @app.get('/api/stats')
-def statistics(start: str | None = None, end: str | None = None, office_id: str | None = None, line: str | None = None, meter_id: str | None = None, user=Depends(auth.current_user)):
+def statistics(start: str | None = None, end: str | None = None, office_id: str | None = None, line: str | None = None, meter_id: str | None = None,
+               station_id: str | None = None, group: str = 'line', user=Depends(auth.current_user)):
+    if group not in STAT_GROUPS:
+        raise HTTPException(422, 'group은 line, station, meter 중 하나여야 합니다.')
     groups = {}
     for kind in ('usage', 'bills'):
-        for row in export_rows(user, kind, start, end, office_id, line, meter_id):
+        for row in export_rows(user, kind, start, end, office_id, line, meter_id, station_id=station_id):
             month = row.get('날짜', row.get('청구월'))[:7]
-            key = (month, row['사업소ID'], row['호선'])
-            group = groups.setdefault(key, {'month': month, 'office_id': row['사업소ID'], 'office_name': row['영업사업소'], 'line': row['호선'], 'usage_ton': None, 'billed_usage_ton': None, 'billed_won': None, 'observation_count': 0, 'bill_count': 0, 'summary_bill_count': 0})
+            key = (month, row['사업소ID'], row['호선'], *(row[field] for field in STAT_GROUPS[group]))
+            names = ({'station_id': row['_역ID'], 'station_name': row['_역']} if group != 'line' else {}) | (
+                {'meter_id': row['계량기ID'], 'meter_name': row['역명'], 'customer_number': row['고객번호']} if group == 'meter' else {})
+            group_row = groups.setdefault(key, {'month': month, 'office_id': row['사업소ID'], 'office_name': row['영업사업소'], 'line': row['호선'], **names, 'usage_ton': None, 'billed_usage_ton': None, 'billed_won': None, 'observation_count': 0, 'bill_count': 0, 'summary_bill_count': 0})
             if kind == 'bills':
                 if row.get('납부금액') is None:
                     row['납부금액'] = row.get('부과금액')
-                    group['summary_bill_count'] += 1
+                    group_row['summary_bill_count'] += 1
             fields = [('usage_ton', '사용량_톤')] if kind == 'usage' else [('billed_usage_ton', '_집계사용량_톤'), ('billed_won', '납부금액')]
             for target, source in fields:
                 number = catalog.number(row.get(source))
                 if number is not None:
-                    group[target] = round((group[target] or 0) + number, 3)
-            group['observation_count' if kind == 'usage' else 'bill_count'] += 1
-    return {'rows': [groups[key] for key in sorted(groups)], 'note': '일일 사용량은 사용일(물을 쓴 날), 요금은 청구월을 기준으로 합산했습니다. 납부금액이 없는 청구서는 부과금액으로 계산했고, 값이 없는 항목은 합계에서 뺐습니다.'}
+                    group_row[target] = round((group_row[target] or 0) + number, 3)
+            group_row['observation_count' if kind == 'usage' else 'bill_count'] += 1
+    # 호선이 없는 계량기(None)와 있는 계량기가 섞여도 줄을 세울 수 있게 빈 값은 ''로 본다.
+    ordered = sorted(groups, key=lambda key: tuple(part or '' for part in key))
+    return {'rows': [groups[key] for key in ordered], 'note': '일일 사용량은 사용일(물을 쓴 날), 요금은 청구월을 기준으로 합산했습니다. 납부금액이 없는 청구서는 부과금액으로 계산했고, 값이 없는 항목은 합계에서 뺐습니다.'}
 
 
 # Only explicitly built frontend assets are public; raw data directories are never mounted.

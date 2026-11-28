@@ -1,5 +1,6 @@
 import { chartRange, won, pct1 } from "./Detail/data.js";
 import { exportRange } from "../exportNames.js";
+import { compareText } from "../sorting.js";
 
 // 기본 조회 기간: 그해 1월 1일부터 오늘(한국 시각)까지. lastCollected(마지막 수집일)가 오늘보다 앞이면 그날까지,
 // firstCollected(첫 자료일)가 그해 1월 1일보다 뒤면 그날부터.
@@ -26,6 +27,24 @@ export function officeLines(meters = [], officeId = "") {
   return [...new Set(meters.filter((m) => !m.deleted_at && m.line && (!officeId || String(m.office_id) === String(officeId))).map((m) => String(m.line)))]
     .sort((a, b) => Number(a) - Number(b));
 }
+
+// 고른 사업소·호선 안의 역(이름순). 환승역처럼 호선이 여럿이면 함께 적는다. 삭제된 계량기는 뺀다.
+// 실증(화곡): 역별 월 총사용량을 찾고 싶다.
+export function stationOptions(meters = [], officeId = "", line = "") {
+  const stations = new Map();
+  for (const m of meters) {
+    if (m.deleted_at || (officeId && String(m.office_id) !== String(officeId)) || (line && String(m.line) !== String(line))) continue;
+    if (!stations.has(m.station_id)) stations.set(m.station_id, { name: m.station_name, lines: new Set() });
+    if (m.line) stations.get(m.station_id).lines.add(String(m.line));
+  }
+  return [...stations].map(([value, { name, lines }]) => ({ value: String(value), keywords: name,
+    label: `${name}${lines.size ? ` ${[...lines].sort((a, b) => Number(a) - Number(b)).join("·")}호선` : ""}` }))
+    .sort((a, b) => compareText(a.label, b.label));
+}
+// 월별 내역을 묶는 단위(서버 /api/stats의 group)와 화면 이름.
+export const STAT_GROUPS = [["line", "사업소·호선"], ["station", "역"], ["meter", "계량기"]];
+// 월별 내역 한 행의 열쇠. 묶는 단위에 따라 역·계량기까지 가른다.
+export const statRowKey = (r) => [r.month, r.office_id, r.line, r.station_id, r.meter_id].map((part) => part ?? "").join("|");
 
 // 기간 바로가기: 끝날이 든 달의 1일부터(months=1), 그 달을 포함한 최근 N개월의 1일부터, 그해 1월 1일부터("year").
 // 실증(화곡): 조회기간을 가장 오래된 날이 아니라 최근 달부터 고르고 싶다.

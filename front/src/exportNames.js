@@ -44,11 +44,12 @@ export function exportFilename(kind, parts = [], range = null) {
 
 // 서버와 같은 규칙으로 고른 계량기. 삭제된 계량기는 /api/data 에 이미 없다.
 // meter_ids: 화면이 고른 계량기(검색 결과 등), 쉼표로 이은 문자열이나 배열.
-export function exportMeters(meters = [], { office_id, line, meter_id, meter_ids } = {}) {
+export function exportMeters(meters = [], { office_id, line, station_id, meter_id, meter_ids } = {}) {
   const given = (value) => value != null && value !== "" && value !== "all";
   const wanted = given(meter_ids) ? new Set((Array.isArray(meter_ids) ? meter_ids : String(meter_ids).split(",")).map((id) => String(id).trim()).filter(Boolean)) : null;
   return meters.filter((m) => (!given(office_id) || String(m.office_id) === String(office_id))
     && (!given(line) || String(m.line) === String(line))
+    && (!given(station_id) || String(m.station_id) === String(station_id))
     && (!given(meter_id) || String(m.id) === String(meter_id))
     && (!wanted || wanted.has(String(m.id))));
 }

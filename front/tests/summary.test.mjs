@@ -75,6 +75,26 @@ test("the billed-month range names the first and last months that have a bill", 
   assert.equal(billedMonthRange([{ month: "2026-08", bill_count: 0 }]), null);
 });
 
+// 화곡: 역별 월 총사용량을 찾고 싶다. 통계는 사업소·호선 단위로만 묶였다.
+import { stationOptions, statRowKey } from "../src/pages/statisticsData.js";
+import { exportMeters } from "../src/exportNames.js";
+test("statistics offer the stations of the chosen office and line, and a chosen station narrows what is exported", () => {
+  const meters = [
+    { id: "a", station_id: "s1", station_name: "종로3가역", office_id: "종로", line: "1" },
+    { id: "b", station_id: "s1", station_name: "종로3가역", office_id: "종로", line: "3" },
+    { id: "c", station_id: "s2", station_name: "면목역", office_id: "태릉", line: "7" },
+    { id: "d", station_id: "s3", station_name: "폐지역", office_id: "태릉", line: "7", deleted_at: "2026-01-01" },
+  ];
+  assert.deepEqual(stationOptions(meters), [{ value: "s2", label: "면목역 7호선", keywords: "면목역" }, { value: "s1", label: "종로3가역 1·3호선", keywords: "종로3가역" }]);
+  assert.deepEqual(stationOptions(meters, "종로", "3").map((option) => option.label), ["종로3가역 3호선"]);
+  assert.deepEqual(stationOptions(meters, "태릉").map((option) => option.value), ["s2"]);
+  assert.deepEqual(exportMeters(meters, { station_id: "s1" }).map((m) => m.id), ["a", "b"]);
+  assert.deepEqual(exportMeters(meters, { station_id: "s1", line: "3" }).map((m) => m.id), ["b"]);
+  // 같은 달·사업소·호선이라도 역이나 계량기가 다르면 다른 행이다
+  const base = { month: "2026-08", office_id: "o", line: "1" };
+  assert.equal(new Set([base, { ...base, station_id: "s1" }, { ...base, station_id: "s1", meter_id: "a" }, { ...base, station_id: "s1", meter_id: "b" }].map(statRowKey)).size, 4);
+});
+
 // 화면 조각을 실제로 그려 확인한다(상세 화면 테스트와 같은 방식).
 async function rendering(run) {
   const { createServer } = await import("vite");
@@ -84,6 +104,14 @@ async function rendering(run) {
   try { await run(async (path, props) => renderToStaticMarkup(createElement((await server.ssrLoadModule(path)).default, props))); }
   finally { await server.close(); }
 }
+
+test("the statistics form lets a station be searched, between the line and the meter", async () => {
+  await rendering(async (render) => {
+    const data = { offices: [{ id: "종로", name: "종로" }], meters: [{ id: "a", customer_number: "1", station_id: "s1", station_name: "종로3가역", office_id: "종로", line: "1" }], daily: {}, bills: {}, status: {} };
+    const page = await render("/src/pages/StatisticsPage.jsx", { data });
+    assert.match(page, /호선.*<span>역<\/span>.*<span>계량기<\/span>/s);
+  });
+});
 
 test("calendar days without a verdict can be opened up to today, the unplaced-station list says when it is empty", async () => {
   await rendering(async (render) => {

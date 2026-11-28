@@ -6,21 +6,24 @@ import LineChart from "./Detail/LineChart.jsx";
 import FileLink from "../components/FileLink.jsx";
 import Dropdown, { SelectField } from "../components/Dropdown.jsx";
 import { FilterHeader, SortHeader } from "../components/TableHeader.jsx";
-import { billedMonthRange, collectedRange, compactWonFormatter, monthlyChanges, officeLines, partialMonths, PERIOD_PRESETS, periodPreset, statisticsPeriod, sumFields } from "./statisticsData.js";
+import { billedMonthRange, collectedRange, compactWonFormatter, monthlyChanges, officeLines, partialMonths, PERIOD_PRESETS, periodPreset, STAT_GROUPS, stationOptions, statisticsPeriod, statRowKey, sumFields } from "./statisticsData.js";
 import { compareText, nextSortKey, sortRows } from "../sorting.js";
 import { exportFilename, exportRange } from "../exportNames.js";
 
 // 월별 내역 표의 정렬 열과 기본 방향. 월은 시간순, 수치는 큰 값이 먼저.
-const TABLE_SORT_DEFAULTS = { month: "asc", usage_ton: "desc", billed_usage_ton: "desc", billed_won: "desc" };
+const TABLE_SORT_DEFAULTS = { month: "asc", station: "asc", usage_ton: "desc", billed_usage_ton: "desc", billed_won: "desc" };
 const TABLE_COLUMNS = {
   month: { value: (r) => r.month, type: "date" },
+  station: { value: (r) => r.station_name, type: "text" },
   usage_ton: { value: (r) => r.usage_ton, type: "number" },
   billed_usage_ton: { value: (r) => r.billed_usage_ton, type: "number" },
   billed_won: { value: (r) => r.billed_won, type: "number" },
 };
 const NUMBER_HINTS = { asc: "작은 값부터, 누르면 큰 값부터", desc: "큰 값부터, 누르면 작은 값부터", idle: "누르면 큰 값부터" };
 const MONTH_HINTS = { asc: "오래된 달부터, 누르면 최신 달부터", desc: "최신 달부터, 누르면 오래된 달부터", idle: "누르면 최신 달부터" };
-const rowOrder = (a, b) => compareText(a.month, b.month) || compareText(a.office_name, b.office_name) || compareText(a.line, b.line);
+const NAME_HINTS = { asc: "가나다순, 누르면 반대로", desc: "가나다 역순, 누르면 가나다순", idle: "누르면 가나다순" };
+const rowOrder = (a, b) => compareText(a.month, b.month) || compareText(a.office_name, b.office_name) || compareText(a.line, b.line)
+  || compareText(a.station_name, b.station_name) || compareText(a.meter_name, b.meter_name);
 
 export function meterOption(meter) {
   return { value: String(meter.id), keywords: `${meter.customer_number} ${meter.station_name} ${meter.display_name || ""}`,
@@ -28,8 +31,9 @@ export function meterOption(meter) {
 }
 
 // 기본 기간은 그해 1월 1일(첫 자료일이 더 늦으면 그날)부터 마지막 수집일(없으면 오늘)까지.
-const defaultFilters = (collected) => ({ ...statisticsPeriod(new Date(), collected?.last, collected?.first), office_id: "", line: "", meter_id: "" });
-const sameFilters = (a, b) => ["start", "end", "office_id", "line", "meter_id"].every((key) => String(a[key] ?? "") === String(b[key] ?? ""));
+const FILTER_KEYS = ["start", "end", "office_id", "line", "station_id", "meter_id"];
+const defaultFilters = (collected) => ({ ...statisticsPeriod(new Date(), collected?.last, collected?.first), office_id: "", line: "", station_id: "", meter_id: "" });
+const sameFilters = (a, b) => FILTER_KEYS.every((key) => String(a[key] ?? "") === String(b[key] ?? ""));
 
 export default function StatisticsPage({ data }) {
   // 자료가 있는 첫날·마지막 날. 시작일은 첫날부터, 종료일은 마지막 날(오늘을 넘지 않음)까지만 고를 수 있다.
@@ -47,11 +51,13 @@ export default function StatisticsPage({ data }) {
   const [sortKey, setSortKey] = useState("month-asc");
   const [tableOffice, setTableOffice] = useState("all");
   const [tableLine, setTableLine] = useState("all");
+  // 월별 내역을 묶는 단위: 사업소·호선(기본), 역, 계량기. 바꾸면 그 단위로 다시 조회한다(합계와 그래프는 같다).
+  const [group, setGroup] = useState("line");
   // 월별 내역에서 고른 행(합계를 볼 행). 다시 조회하면 비운다.
   const [picked, setPicked] = useState(() => new Set());
-  // 사업소나 호선을 바꾸면 계량기 선택을 비운다. 사업소를 바꿨는데 고른 호선이 그 사업소에 없으면 호선도 비운다.
+  // 사업소나 호선을 바꾸면 역·계량기 선택을, 역을 바꾸면 계량기 선택을 비운다. 사업소를 바꿨는데 고른 호선이 그 사업소에 없으면 호선도 비운다.
   const change = (key, value) => setFilters((f) => {
-    const next = { ...f, [key]: value, ...(["office_id", "line"].includes(key) ? { meter_id: "" } : {}) };
+    const next = { ...f, [key]: value, ...(["office_id", "line"].includes(key) ? { station_id: "", meter_id: "" } : key === "station_id" ? { meter_id: "" } : {}) };
     if (key === "office_id" && next.line && !officeLines(data.meters, value).includes(String(next.line))) next.line = "";
     return next;
   });
@@ -63,14 +69,15 @@ export default function StatisticsPage({ data }) {
   useEffect(() => {
     let alive = true;
     setLoading(true); setError("");
-    const params = new URLSearchParams(Object.entries(query).filter(([, value]) => value));
+    const params = new URLSearchParams(Object.entries({ ...query, group: group === "line" ? "" : group }).filter(([, value]) => value));
     request(`/stats?${params}`).then((value) => { if (alive) { setResult(value); setTableOffice("all"); setTableLine("all"); setPicked(new Set()); } })
       .catch((e) => { if (alive) { setError(e.message); setResult(null); } })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [query, data]);
+  }, [query, data, group]);
   const rows = result?.rows || [];
-  const queriedMeters = (data.meters || []).filter((m) => (!query.office_id || String(m.office_id) === query.office_id) && (!query.line || String(m.line) === query.line) && (!query.meter_id || String(m.id) === query.meter_id));
+  const queriedMeters = (data.meters || []).filter((m) => (!query.office_id || String(m.office_id) === query.office_id) && (!query.line || String(m.line) === query.line)
+    && (!query.station_id || String(m.station_id) === query.station_id) && (!query.meter_id || String(m.id) === query.meter_id));
   const billingOnly = queriedMeters.length > 0 && queriedMeters.every((m) => m.data_mode === "billing_only");
   const months = [...new Set(rows.map((r) => r.month))].sort();
   const monthLabels = months.map((m) => m.slice(2).replace("-", "/"));   // "2026-03" → "26/03": 역 상세 청구 차트와 같은 표기
@@ -84,7 +91,8 @@ export default function StatisticsPage({ data }) {
   // 요금 축은 억·만 단위로 짧게 써서 요금 그래프의 x축을 늘리고, 두 그래프의 y축 숫자 칸을 긴 쪽에 맞춰 x축 길이를 같게 한다.
   const feeFormat = compactWonFormatter(feeByMonth);
   const labelChars = billingOnly ? 0 : Math.max(yLabelChars(usageByMonth, ton), yLabelChars(feeByMonth, feeFormat));
-  const meters = (data.meters || []).filter((m) => (!filters.office_id || String(m.office_id) === filters.office_id) && (!filters.line || String(m.line) === filters.line));
+  const meters = (data.meters || []).filter((m) => (!filters.office_id || String(m.office_id) === filters.office_id) && (!filters.line || String(m.line) === filters.line)
+    && (!filters.station_id || String(m.station_id) === filters.station_id));
   const meterOptions = [{ value: "", label: "전체" }, ...meters.map(meterOption)];
   const summaryBills = sum("summary_bill_count");
   const billed = billedMonthRange(rows);
@@ -95,7 +103,8 @@ export default function StatisticsPage({ data }) {
   const visibleRows = sortRows(rows.filter((r) => (tableOffice === "all" || String(r.office_id) === tableOffice) && (tableLine === "all" || String(r.line) === tableLine)), sortKey, TABLE_COLUMNS, rowOrder);
   const tableFiltering = tableOffice !== "all" || tableLine !== "all";
   // 고른 행의 합계. 고른 행이 없으면 표에 보이는 행 전부를 더한다(외부망에서는 Excel 없이 화면에서 합계를 봐야 한다).
-  const rowKey = (r) => `${r.month}-${r.office_id}-${r.line}`;
+  const rowKey = statRowKey;
+  const nameColumns = (group !== "line") + (group === "meter");   // 묶는 단위에 따라 더 보이는 열(역, 계량기)
   const pickedRows = visibleRows.filter((r) => picked.has(rowKey(r)));
   const allPicked = visibleRows.length > 0 && pickedRows.length === visibleRows.length;
   const totals = sumFields(pickedRows.length ? pickedRows : visibleRows, ["usage_ton", "billed_usage_ton", "billed_won", "observation_count", "bill_count"]);
@@ -111,15 +120,16 @@ export default function StatisticsPage({ data }) {
   const queriedMeter = exportQuery.meter_id ? (data.meters || []).find((m) => String(m.id) === String(exportQuery.meter_id)) : null;
   const exportParts = queriedMeter
     ? [queriedMeter.line && `${queriedMeter.line}호선`, queriedMeter.station_name, queriedMeter.customer_number]
-    : [exportQuery.office_id && ((data.offices || []).find((o) => String(o.id) === String(exportQuery.office_id))?.name || ""), exportQuery.line && `${exportQuery.line}호선`];
+    : [exportQuery.office_id && ((data.offices || []).find((o) => String(o.id) === String(exportQuery.office_id))?.name || ""), exportQuery.line && `${exportQuery.line}호선`,
+      exportQuery.station_id && ((data.meters || []).find((m) => String(m.station_id) === String(exportQuery.station_id))?.station_name || "")];
   const usageFile = exportFilename("usage", exportParts, exportRange(data, "usage", exportQuery));
   const billsFile = exportFilename("bills", exportParts, exportRange(data, "bills", exportQuery));
   // 입력란을 바꾸고 아직 조회하지 않았으면, 화면 결과와 내려받기는 이전 조회 조건 그대로라는 것을 알린다.
-  const pendingQuery = ["start", "end", "office_id", "line", "meter_id"].some((key) => String(filters[key] ?? "") !== String(query[key] ?? ""));
+  const pendingQuery = !sameFilters(filters, query);
   // 초기화 버튼은 상단 조회 줄에 하나만 둔다. 누르면 표 머리글의 조건·정렬도 함께 처음 상태로 돌아간다.
-  const resetTable = () => { setTableOffice("all"); setTableLine("all"); setSortKey("month-asc"); };
+  const resetTable = () => { setTableOffice("all"); setTableLine("all"); setSortKey("month-asc"); setGroup("line"); };
   // 조회 조건(기간·사업소·호선·계량기)과 표 조건·정렬을 처음 상태로 되돌리고 바로 다시 조회한다.
-  const conditioned = !sameFilters(filters, baseline) || !sameFilters(query, baseline) || tableFiltering || sortKey !== "month-asc";
+  const conditioned = !sameFilters(filters, baseline) || !sameFilters(query, baseline) || tableFiltering || sortKey !== "month-asc" || group !== "line";
   const resetAll = () => { const next = defaultFilters(collected); setBaseline(next); setFilters(next); setQuery(next); setError(""); resetTable(); };
   return <main className="management-page statistics-page">
     <div className="management-heading"><h1>사용량·요금 통계</h1></div>
@@ -128,6 +138,10 @@ export default function StatisticsPage({ data }) {
       <label className="form-field">종료일<input type="date" required value={filters.end} min={filters.start} max={endLimit} onChange={(e) => change("end", e.target.value)} /></label>
       <SelectField label="사업소" value={String(filters.office_id ?? "")} options={[{ value: "", label: "전체" }, ...(data.offices || []).map((o) => ({ value: String(o.id), label: o.name }))]} onChange={(value) => change("office_id", value)} />
       <SelectField label="호선" value={String(filters.line ?? "")} options={[{ value: "", label: "전체" }, ...officeLines(data.meters, filters.office_id).map((l) => ({ value: l, label: `${l}호선` }))]} onChange={(value) => change("line", value)} />
+      <div className="form-field stats-meter"><span>역</span>
+        <Dropdown label="역" value={filters.station_id} options={[{ value: "", label: "전체" }, ...stationOptions(data.meters, filters.office_id, filters.line)]} onChange={(next) => change("station_id", next)} buttonClassName="dd-field"
+          searchable searchPlaceholder="역 이름 검색" emptyText="일치하는 역이 없습니다." />
+      </div>
       <div className="form-field stats-meter"><span>계량기</span>
         <Dropdown label="계량기" value={filters.meter_id} options={meterOptions} onChange={(next) => change("meter_id", next)} buttonClassName="dd-field"
           searchable searchPlaceholder="역명, 계량기 이름, 고객번호 검색" emptyText="일치하는 계량기가 없습니다." />
@@ -165,20 +179,25 @@ export default function StatisticsPage({ data }) {
             <FileLink href={exportUrl({ ...exportQuery, kind: "bills" })} filename={billsFile} title={billsFile} saveAs>청구내역 Excel</FileLink>
           </>}>월별 내역 <span className="count">{tableFiltering ? `${visibleRows.length}행 (전체 ${rows.length}행 중)` : `${rows.length}행`}</span></SectionTitle>
           <p className="form-hint stats-export-hint">Excel은 조회한 조건({query.start} ~ {query.end}) 그대로 내려받습니다.{tableFiltering ? " 표 머리글에서 고른 사업소·호선도 함께 반영됩니다." : ""}{pendingQuery ? " 바꾼 조건은 조회를 눌러야 결과와 내려받기에 반영됩니다." : ""}</p>
-          <div className="table-wrap table-wrap--fixed"><table className="data-table data-table--controls"><caption className="sr-only">사업소·호선별 월별 통계</caption>
+          <div className="view-tabs stats-group" role="group" aria-label="월별 내역을 묶는 단위"><span>묶는 단위</span>
+            {STAT_GROUPS.map(([value, label]) => <button key={value} type="button" aria-pressed={group === value} onClick={() => { setGroup(value); if (value === "line" && sortKey.startsWith("station-")) setSortKey("month-asc"); }}>{label}</button>)}
+          </div>
+          <div className="table-wrap table-wrap--fixed"><table className="data-table data-table--controls"><caption className="sr-only">{STAT_GROUPS.find(([value]) => value === group)[1]}별 월별 통계</caption>
             <thead><tr>
               <th className="stats-pick"><input type="checkbox" checked={allPicked} disabled={!visibleRows.length} aria-label="보이는 행 모두 선택"
                 onChange={() => setPicked(allPicked ? new Set() : new Set(visibleRows.map(rowKey)))} /></th>
               <SortHeader column="month" label="월" sortKey={sortKey} onSort={(c) => setSortKey(nextSortKey(sortKey, c, TABLE_SORT_DEFAULTS))} hints={MONTH_HINTS} />
               <FilterHeader label="사업소" value={tableOffice} onChange={setTableOffice} items={officeItems} />
               <FilterHeader label="호선" value={tableLine} onChange={setTableLine} items={lineItems} />
+              {group !== "line" && <SortHeader column="station" label="역" sortKey={sortKey} onSort={(c) => setSortKey(nextSortKey(sortKey, c, TABLE_SORT_DEFAULTS))} hints={NAME_HINTS} />}
+              {group === "meter" && <th>계량기</th>}
               {!billingOnly && <SortHeader column="usage_ton" label="일일 사용량 (톤)" sortKey={sortKey} onSort={(c) => setSortKey(nextSortKey(sortKey, c, TABLE_SORT_DEFAULTS))} className="num" hints={NUMBER_HINTS} />}
               <SortHeader column="billed_usage_ton" label="청구 사용량 (톤)" sortKey={sortKey} onSort={(c) => setSortKey(nextSortKey(sortKey, c, TABLE_SORT_DEFAULTS))} className="num" hints={NUMBER_HINTS} />
               <SortHeader column="billed_won" label="청구 요금 (원)" sortKey={sortKey} onSort={(c) => setSortKey(nextSortKey(sortKey, c, TABLE_SORT_DEFAULTS))} className="num" hints={NUMBER_HINTS} />
               <th className="num">{billingOnly ? "청구 건수" : "검침 / 청구 건수"}</th>
             </tr></thead>
-            <tbody>{visibleRows.map((r) => <tr key={rowKey(r)}><td className="stats-pick"><input type="checkbox" checked={picked.has(rowKey(r))} onChange={() => togglePick(rowKey(r))} aria-label={`${r.month} ${r.office_name} ${r.line ? `${r.line}호선 ` : ""}선택`} /></td><td>{r.month}</td><td>{r.office_name}</td><td>{r.line ? `${r.line}호선` : "—"}</td>{!billingOnly && <td className="num">{ton(r.usage_ton)}</td>}<td className="num">{ton(r.billed_usage_ton)}</td><td className="num">{won(r.billed_won)}</td><td className="num">{billingOnly ? r.bill_count : `${r.observation_count} / ${r.bill_count}`}</td></tr>)}</tbody>
-            {visibleRows.length > 0 && <tfoot><tr className="stats-sum-row"><th colSpan={4}>{pickedRows.length ? `고른 ${pickedRows.length}행 합계` : `보이는 ${visibleRows.length}행 합계 (행을 고르면 고른 행만 더합니다)`}</th>{!billingOnly && <td className="num">{ton(totals.usage_ton)}</td>}<td className="num">{ton(totals.billed_usage_ton)}</td><td className="num">{won(totals.billed_won)}</td><td className="num">{billingOnly ? won(totals.bill_count) : `${won(totals.observation_count)} / ${won(totals.bill_count)}`}</td></tr></tfoot>}</table>
+            <tbody>{visibleRows.map((r) => <tr key={rowKey(r)}><td className="stats-pick"><input type="checkbox" checked={picked.has(rowKey(r))} onChange={() => togglePick(rowKey(r))} aria-label={`${r.month} ${r.office_name} ${r.line ? `${r.line}호선 ` : ""}${r.meter_name || r.station_name || ""} 선택`} /></td><td>{r.month}</td><td>{r.office_name}</td><td>{r.line ? `${r.line}호선` : "—"}</td>{group !== "line" && <td>{r.station_name}</td>}{group === "meter" && <td>{r.meter_name} ({r.customer_number})</td>}{!billingOnly && <td className="num">{ton(r.usage_ton)}</td>}<td className="num">{ton(r.billed_usage_ton)}</td><td className="num">{won(r.billed_won)}</td><td className="num">{billingOnly ? r.bill_count : `${r.observation_count} / ${r.bill_count}`}</td></tr>)}</tbody>
+            {visibleRows.length > 0 && <tfoot><tr className="stats-sum-row"><th colSpan={4 + nameColumns}>{pickedRows.length ? `고른 ${pickedRows.length}행 합계` : `보이는 ${visibleRows.length}행 합계 (행을 고르면 고른 행만 더합니다)`}</th>{!billingOnly && <td className="num">{ton(totals.usage_ton)}</td>}<td className="num">{ton(totals.billed_usage_ton)}</td><td className="num">{won(totals.billed_won)}</td><td className="num">{billingOnly ? won(totals.bill_count) : `${won(totals.observation_count)} / ${won(totals.bill_count)}`}</td></tr></tfoot>}</table>
             {!rows.length && <p className="empty-state">선택한 기간에 자료가 없습니다.</p>}
             {rows.length > 0 && !visibleRows.length && <p className="empty-state">조건에 맞는 행이 없습니다. 상단의 조건 초기화를 누르면 처음 상태로 돌아갑니다.</p>}
           </div>

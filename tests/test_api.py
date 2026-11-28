@@ -978,6 +978,52 @@ class ApplicationTest(unittest.TestCase):
         summary = self.client.get('/api/summary', params={'date': payload['status']['reference_date']}).json()
         self.assertEqual(summary['counts']['경고'], 1)
 
+    def test_statistics_can_be_searched_by_station_and_grouped_by_station_or_meter(self):
+        # 실증(화곡): 역별 월 총사용량을 찾고 싶다. 통계는 사업소·호선 단위로만 묶여, 계량기가 여럿인 역은 손으로 더해야 했다.
+        self.login()
+        self.create_manager()
+        with db.connect() as c:   # 동부역에 계량기를 하나 더 둔다
+            c.execute('INSERT INTO meters(id,provider,customer_number,station_id,office_id,display_name,line,daily_enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                      ('000000003', 'arisu', '000000003', '동부역', '동부', '동부역 화장실', '2', 1, db.now(), db.now()))
+            c.execute('INSERT INTO bills(id,meter_id,period,gubun,payload,source) VALUES(?,?,?,?,?,?)',
+                      ('000000003:2026-08:정기분', '000000003', '2026-08', '정기분', json.dumps({'ym': '2026-08', '사용량': 8, '납부금액': 27000}), 'test'))
+        catalog.data_sources.return_value[0]['000000003'] = {'usage': [{'date': '2026-08-31', 'value': 5}], 'ridership': []}
+        stats = lambda client=self.client, **params: client.get('/api/stats', params=params)
+        # 역을 고르면 그 역의 계량기를 모두 더한다
+        rows = stats(station_id='동부역').json()['rows']
+        self.assertEqual([(r['month'], r['usage_ton'], r['billed_usage_ton'], r['billed_won']) for r in rows], [('2026-08', 25, 40, 150000)])
+        # 역 단위로 묶으면 역마다 한 줄, 계량기 단위로 묶으면 계량기마다 한 줄이다
+        by_station = stats(group='station').json()['rows']
+        self.assertEqual([(r['station_id'], r['station_name'], r['usage_ton']) for r in by_station], [('동부역', '동부역', 25), ('서부역', '서부역', 20)])
+        by_meter = stats(group='meter', station_id='동부역').json()['rows']
+        self.assertEqual([(r['meter_id'], r['meter_name'], r['customer_number'], r['usage_ton'], r['billed_won']) for r in by_meter],
+                         [('000000001', '동부역', '000000001', 20, 123000), ('000000003', '동부역 화장실', '000000003', 5, 27000)])
+        self.assertNotIn('station_id', stats().json()['rows'][0])   # 기본(사업소·호선) 묶음은 그대로다
+        self.assertEqual(stats(group='office').status_code, 422)
+        # Excel도 고른 역만 담는다
+        workbook = load_workbook(io.BytesIO(self.client.get('/api/export.xlsx', params={'kind': 'usage', 'station_id': '동부역'}).content), read_only=True)
+        values = list(workbook.active.values)
+        workbook.close()
+        self.assertEqual(sorted(dict(zip(values[0], row))['고객번호'] for row in values[1:]), ['000000001', '000000003'])
+        self.assertFalse([name for name in values[0] if name.startswith('_')])
+        # 권한 밖의 역은 없는 역과 같다
+        manager = TestClient(main.app, base_url='http://localhost')
+        self.login(manager, 'staff@example.com', 'ManagerPass!234')
+        self.assertEqual(stats(manager, station_id='서부역').json()['rows'], [])
+        self.assertEqual([r['station_id'] for r in stats(manager, group='station').json()['rows']], ['동부역'])
+        manager.close()
+
+    def test_statistics_tolerate_a_meter_without_a_line(self):
+        # 호선이 없는 계량기(차량기지·사옥)가 호선이 있는 계량기와 같은 사업소·같은 달에 있어도 통계가 나와야 한다.
+        self.login()
+        with db.connect() as c:
+            c.execute('INSERT INTO meters(id,provider,customer_number,station_id,office_id,display_name,line,daily_enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                      ('000000003', 'arisu', '000000003', '동부역', '동부', '동부 기지', None, 1, db.now(), db.now()))
+        catalog.data_sources.return_value[0]['000000003'] = {'usage': [{'date': '2026-08-31', 'value': 5}], 'ridership': []}
+        response = self.client.get('/api/stats')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([(r['office_id'], r['line'], r['usage_ton']) for r in response.json()['rows']], [('동부', None, 5), ('동부', '2', 20), ('서부', '2', 20)])
+
     def test_detailed_groundwater_bill_does_not_become_zero_water_usage(self):
         self.login()
         with db.connect() as c:
