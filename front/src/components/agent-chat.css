@@ -34,6 +34,12 @@
 .chat-examples button:hover { border-color: #a5afd6; background: #f8f9fd; }
 .chat-examples button span { color: var(--brand); }
 .chat-welcome .chat-welcome-note { margin-top: 18px; color: var(--mute); font-size: 12px; }
+/* 지난 대화 목록: 첫 질문을 제목으로, 그 아래에 마지막 시각과 질문 수 */
+.chat-history .chat-examples { margin-top: 14px; }
+.chat-history .chat-examples button { flex-direction: column; align-items: flex-start; gap: 4px; }
+.chat-history .chat-examples strong { font-weight: 600; overflow-wrap: anywhere; }
+.chat-history .chat-examples small { color: var(--mute); font-size: 12px; }
+.chat-history .text-button { margin-top: 12px; }
 .chat-message { width: fit-content; max-width: 100%; margin: 0 0 24px; }
 .chat-message.is-user { max-width: 88%; margin-left: auto; }
 .chat-speaker { display: block; margin-bottom: 6px; color: var(--mute); font-size: 11px; font-weight: 600; }

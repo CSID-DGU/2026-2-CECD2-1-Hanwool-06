@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
-import { chatAnswerBlocks, chatDraftReducer, chatSourceHref, chatStageText, chatWebHref } from "../src/chat.js";
+import { chatAnswerBlocks, chatDraftReducer, chatHistoryMessages, chatSourceHref, chatStageText, chatWebHref } from "../src/chat.js";
 import { getChatStatus, setCsrfToken, streamChat } from "../src/api.js";
 import { buildStations, detailHref, isDetailDate } from "../src/pages/Detail/data.js";
 
@@ -206,4 +206,16 @@ test("web search sources open only server-checked https addresses, and never thr
   }
   assert.equal(chatWebHref({ ...web, kind: "snapshot" }), null);
   assert.equal(chatWebHref({ id: "s1", kind: "snapshot", href: "#/detail?meter=a&date=2026-10-23", meter_id: "a", date: "2026-10-23" }), null);
+});
+
+// 지난 대화를 다시 열 때: 서버가 준 질문·답 목록만 화면에 올린다.
+test("a reopened conversation keeps only well-formed questions and answers", () => {
+  const source = { id: "s1", label: "동부역 운영 자료", kind: "snapshot" };
+  assert.deepEqual(chatHistoryMessages({ messages: [{ role: "user", content: "동부역 현황" }, { role: "assistant", content: "경고입니다.", sources: [source] }] }),
+    [{ role: "user", content: "동부역 현황" }, { role: "assistant", content: "경고입니다.", sources: [source] }]);
+  // 출처가 목록이 아니면 빈 목록으로 본다
+  assert.deepEqual(chatHistoryMessages({ messages: [{ role: "assistant", content: "답", sources: "x" }] }), [{ role: "assistant", content: "답", sources: [] }]);
+  for (const broken of [null, {}, { messages: "x" }, { messages: [] }, { messages: [{ role: "system", content: "x" }] }, { messages: [{ role: "user", content: 3 }] }]) {
+    assert.equal(chatHistoryMessages(broken), null);
+  }
 });

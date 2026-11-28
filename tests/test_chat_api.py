@@ -248,6 +248,42 @@ class ChatApiTest(unittest.TestCase):
             context = json.loads(c.execute('SELECT context FROM chat_conversations').fetchone()[0])
             self.assertEqual(context['date'], '2026-08-30')
 
+    def test_past_conversations_are_kept_per_account_and_can_be_reopened(self):
+        # 실증(5): 로그아웃하거나 새로 고치면 물샘이와 나눈 대화가 사라졌다. 화면에 보였던 질문·답·출처를 계정별로 남기고 다시 열 수 있게 한다.
+        source = {'id': 's1', 'label': '동부역 운영 자료', 'kind': 'snapshot', 'meter_id': 'private-meter', 'date': '2026-08-31',
+                  'href': '#/detail?meter=private-meter&date=2026-08-31', 'summary': '경고'}
+        self.runner.side_effect = lambda *args, **kwargs: ({'answer': '동부역은 경고입니다.', 'sources': [source], 'domain': 'IN_SCOPE',
+                                                           'intent': 'STATION_STATUS', 'generated_by': 'none'}, {'station': '동부역'})
+        first = self.post('동부역 현황').json()['conversation_id']
+        self.post('전날은?', first)
+        second = self.post('고객번호 000000071 사용량').json()['conversation_id']
+        listed = self.client.get('/api/chat/conversations').json()['conversations']
+        self.assertEqual([(item['id'], item['title'], item['turns']) for item in listed],
+                         [(second, '고객번호 [고객번호] 사용량', 1), (first, '동부역 현황', 2)])   # 최근 대화부터, 고객번호는 남기지 않는다
+        self.assertTrue(all(item['updated_at'] for item in listed))
+        opened = self.client.get(f'/api/chat/conversations/{first}').json()
+        self.assertEqual(opened, {'conversation_id': first, 'messages': [
+            {'role': 'user', 'content': '동부역 현황'}, {'role': 'assistant', 'content': '동부역은 경고입니다.', 'sources': [source]},
+            {'role': 'user', 'content': '전날은?'}, {'role': 'assistant', 'content': '동부역은 경고입니다.', 'sources': [source]}]})
+        # 다른 계정에는 보이지 않는다
+        other = TestClient(main.app, base_url='http://localhost')
+        other.cookies.set(auth.COOKIE, 'session-2')
+        self.assertEqual(other.get('/api/chat/conversations').json()['conversations'], [])
+        self.assertEqual(other.get(f'/api/chat/conversations/{first}').status_code, 404)
+        other.close()
+        self.assertEqual(self.client.get('/api/chat/conversations/not-an-id').status_code, 404)
+        # 30일 동안 쓰지 않아 정리된 대화는 기록도 함께 지운다
+        with db.connect() as c:
+            c.execute('UPDATE chat_conversations SET updated_at=0 WHERE id=?', (second,))
+        self.post('이어서 질문', first)
+        self.assertEqual([item['id'] for item in self.client.get('/api/chat/conversations').json()['conversations']], [first])
+        with db.connect() as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM chat_turns WHERE conversation_id=?', (second,)).fetchone()[0], 0)
+            # 담당 사업소가 바뀌면 그 전의 대화는 목록에서 빠진다
+            c.execute("UPDATE office_members SET office_id='west' WHERE user_id=1")
+        self.assertEqual(self.client.get('/api/chat/conversations').json()['conversations'], [])
+        self.assertEqual(self.client.get(f'/api/chat/conversations/{first}').status_code, 404)
+
     def test_api_billing_question_about_an_office_compares_two_months_from_the_bills_in_the_database(self):
         # 실증(태릉)의 실제 질문. 청구서는 NCP 스냅샷이 아니라 통계 화면이 읽는 서버 DB에서 읽는다.
         self.run_patch.stop()

@@ -61,6 +61,11 @@ def init_db():
           scope_fingerprint TEXT NOT NULL,context TEXT NOT NULL DEFAULT '{}',messages TEXT NOT NULL DEFAULT '[]',
           lease_token TEXT,lease_until REAL NOT NULL DEFAULT 0,updated_at REAL NOT NULL);
         CREATE INDEX IF NOT EXISTS chat_owner_updated ON chat_conversations(user_id,updated_at);
+        -- 화면에 보였던 질문·답·출처(계정별 지난 대화). access는 그때의 권한(역할·담당 사업소)이라, 권한이 바뀌면 그 전 대화는 목록에서 빠진다.
+        CREATE TABLE IF NOT EXISTS chat_turns(
+          id INTEGER PRIMARY KEY,conversation_id TEXT NOT NULL,user_id INTEGER NOT NULL REFERENCES users(id),access TEXT NOT NULL,
+          question TEXT NOT NULL,answer TEXT NOT NULL,sources TEXT NOT NULL DEFAULT '[]',created_at TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS chat_turns_owner ON chat_turns(user_id,conversation_id,id);
         CREATE TABLE IF NOT EXISTS reports(
           id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),title TEXT NOT NULL,body TEXT NOT NULL,
           page TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,answer TEXT,answered_by INTEGER REFERENCES users(id),

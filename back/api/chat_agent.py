@@ -134,14 +134,15 @@ def _scope(c, user_id):
         params = offices
     meters = [tuple(row) for row in c.execute(query + ' ORDER BY id', params)]
     fingerprint = hashlib.sha256(_json([user['role'], offices, meters]).encode()).hexdigest()
-    return offices, fingerprint
+    # 셋째 값은 역할과 담당 사업소만 본 권한이다. 계량기가 하나 늘어도 바뀌지 않아, 지난 대화를 볼 수 있는지를 이것으로 가른다.
+    return offices, fingerprint, _json([user['role'], offices])
 
 
 def _acquire(user_id, conversation_id):
     now = time.time()
     with db.connect() as c:
         c.execute('BEGIN IMMEDIATE')
-        offices, fingerprint = _scope(c, user_id)
+        offices, fingerprint, _ = _scope(c, user_id)
         row = None
         if conversation_id:
             row = c.execute('SELECT * FROM chat_conversations WHERE id=? AND user_id=?', (conversation_id, user_id)).fetchone()
@@ -165,6 +166,7 @@ def _acquire(user_id, conversation_id):
                      lease_until=excluded.lease_until,updated_at=excluded.updated_at''',
                   (conversation_id, user_id, fingerprint, _json(context), _json(messages), token, now + 75, now))
         c.execute('DELETE FROM chat_conversations WHERE updated_at<? AND lease_until<?', (now - 30 * 86400, now))
+        c.execute('DELETE FROM chat_turns WHERE conversation_id NOT IN (SELECT id FROM chat_conversations)')   # 정리된 대화의 기록도 지운다
         db.audit(c, user_id, 'chat_attempt', conversation_id)
     return {'id': conversation_id, 'user_id': user_id, 'offices': offices, 'fingerprint': fingerprint,
             'token': token, 'context': context, 'messages': messages}
@@ -173,7 +175,7 @@ def _acquire(user_id, conversation_id):
 def _check_scope(conversation):
     # API 시작 시의 권한만 믿지 않는다. 오래 걸린 답변 도중 바뀐 권한도 다시 확인한다.
     with db.connect() as c:
-        _, fingerprint = _scope(c, conversation['user_id'])
+        _, fingerprint, _ = _scope(c, conversation['user_id'])
     if fingerprint != conversation['fingerprint']:
         raise HTTPException(409, '담당 계량기나 권한이 변경되었습니다. 질문을 다시 보내 주세요.')
 
@@ -187,7 +189,7 @@ def _finish(conversation, message, result, context):
     # 네트워크를 기다리는 동안 DB 쓰기 잠금을 잡지 않으며, lease 토큰이 일치해야 저장한다.
     with db.connect() as c:
         c.execute('BEGIN IMMEDIATE')
-        _, fingerprint = _scope(c, conversation['user_id'])
+        _, fingerprint, access = _scope(c, conversation['user_id'])
         if fingerprint != conversation['fingerprint']:
             raise HTTPException(409, '담당 계량기나 권한이 변경되었습니다. 질문을 다시 보내 주세요.')
         updated = c.execute('''UPDATE chat_conversations SET context=?,messages=?,lease_token=NULL,lease_until=0,updated_at=?
@@ -195,9 +197,37 @@ def _finish(conversation, message, result, context):
                             (_json(context), _json(messages), time.time(), conversation['id'], conversation['user_id'], conversation['token']))
         if updated.rowcount != 1:
             raise HTTPException(409, '대화 요청이 만료되었습니다. 다시 질문하세요.')
+        # 화면에 보인 그대로(질문, 답 전체, 출처)를 지난 대화로 남긴다. 위의 messages는 모델에 다시 보내는 짧은 기록이다.
+        c.execute('INSERT INTO chat_turns(conversation_id,user_id,access,question,answer,sources,created_at) VALUES(?,?,?,?,?,?,?)',
+                  (conversation['id'], conversation['user_id'], access, message, result['answer'], _json(result['sources']), db.now()))
         db.audit(c, conversation['user_id'], 'chat_complete', conversation['id'],
                  {'domain': result['domain'], 'intent': result['intent'], 'source_count': len(result['sources']),
                   'generated_by': result['generated_by']})
+
+
+def conversations(user_id):
+    """계정의 지난 대화 목록(최근 것부터 30개): 첫 질문, 질문 수, 마지막 시각. 지금의 권한에서 나눈 대화만 보인다."""
+    with db.connect() as c:
+        _, _, access = _scope(c, user_id)
+        # ponytail: 계정의 기록을 모두 읽어 묶는다. 대화는 30일 뒤 지워지고 한 시간 20회로 묶여 있어 크지 않다.
+        rows = c.execute('SELECT conversation_id,question,created_at FROM chat_turns WHERE user_id=? AND access=? ORDER BY id', (user_id, access)).fetchall()
+    found = {}
+    for row in rows:   # 오래된 질문부터. 대화를 한 번 뺐다 다시 넣어, 마지막에 쓴 대화가 맨 뒤에 오게 한다.
+        item = found.pop(row['conversation_id'], None) or {'id': row['conversation_id'], 'title': row['question'][:80], 'turns': 0}
+        found[row['conversation_id']] = item | {'turns': item['turns'] + 1, 'updated_at': row['created_at']}
+    return list(found.values())[::-1][:30]
+
+
+def conversation(user_id, conversation_id):
+    """지난 대화 하나의 질문과 답(출처 포함). 내 대화가 아니거나 권한이 바뀌기 전의 대화는 없는 대화다."""
+    with db.connect() as c:
+        _, _, access = _scope(c, user_id)
+        rows = c.execute('SELECT question,answer,sources FROM chat_turns WHERE user_id=? AND access=? AND conversation_id=? ORDER BY id',
+                         (user_id, access, conversation_id)).fetchall()
+    if not rows:
+        raise HTTPException(404, '대화를 찾을 수 없습니다.')
+    return {'conversation_id': conversation_id, 'messages': [message for row in rows for message in (
+        {'role': 'user', 'content': row['question']}, {'role': 'assistant', 'content': row['answer'], 'sources': json.loads(row['sources'])})]}
 
 
 def _release(conversation):

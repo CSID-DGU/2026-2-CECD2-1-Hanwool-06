@@ -62,6 +62,19 @@ export function chatAnswerBlocks(answer) {
   return blocks;
 }
 
+// 지난 대화를 다시 열 때 서버가 준 질문·답 목록(/api/chat/conversations/<id>). 형식이 어긋나면 null이고, 화면은 열지 못했다고 알린다.
+export function chatHistoryMessages(payload) {
+  const list = payload?.messages;
+  if (!Array.isArray(list) || !list.length) return null;
+  const messages = [];
+  for (const item of list) {
+    if (!["user", "assistant"].includes(item?.role) || typeof item.content !== "string") return null;
+    messages.push(item.role === "user" ? { role: "user", content: item.content }
+      : { role: "assistant", content: item.content, sources: Array.isArray(item.sources) ? item.sources : [] });
+  }
+  return messages;
+}
+
 // 웹 검색 출처는 따로 연다: 서버가 검색 결과에서 확인한 https 주소(kind "web")만, 계정 정보 없이.
 // 답변 본문의 주소는 여전히 링크로 만들지 않는다.
 export function chatWebHref(source) {

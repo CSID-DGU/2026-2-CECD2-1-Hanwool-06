@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
-import { getChatStatus, streamChat } from "../api.js";
-import { chatAnswerBlocks, chatDraftReducer, chatSourceHref, chatStageText, chatWebHref } from "../chat.js";
+import { getChatConversation, getChatConversations, getChatStatus, streamChat } from "../api.js";
+import { chatAnswerBlocks, chatDraftReducer, chatHistoryMessages, chatSourceHref, chatStageText, chatWebHref } from "../chat.js";
+import { collectionTime } from "../collection.js";
 import mulsaemi from "../assets/mulsaemi/mulsaemi.webp";
 import mulsaemiProfile from "../assets/mulsaemi/mulsaemi-profile.webp";
 import "./agent-chat.css";
@@ -46,6 +47,8 @@ export default function AgentChat() {
   const [stage, setStage] = useState(null);
   const [error, setError] = useState("");
   const [apiActive, setApiActive] = useState(null);
+  // 지난 대화 목록. null이면 닫힘, 아니면 { loading } | { items } | { error }. 실증: 로그아웃·새로 고침 뒤에도 대화를 다시 볼 수 있어야 한다.
+  const [history, setHistory] = useState(null);
   const launcher = useRef(null);
   const input = useRef(null);
   const transcript = useRef(null);
@@ -96,8 +99,24 @@ export default function AgentChat() {
     requestAnimationFrame(() => { document.getElementById("main-content")?.focus(); window.scrollTo(0, 0); });
   }
   function startNew() {
-    setMessages([]); setConversationId(null); updateDraft({ type: "edit", value: "" }); setPendingQuestion(""); setError("");
+    setMessages([]); setConversationId(null); updateDraft({ type: "edit", value: "" }); setPendingQuestion(""); setError(""); setHistory(null);
     input.current?.focus();
+  }
+  async function toggleHistory() {
+    if (history) { setHistory(null); return; }
+    setHistory({ loading: true });
+    try { const result = await getChatConversations(); setHistory({ items: Array.isArray(result?.conversations) ? result.conversations : [] }); }
+    catch (cause) { setHistory({ error: cause.message || "지난 대화를 불러오지 못했습니다." }); }
+  }
+  // 지난 대화를 화면에 올리고, 다음 질문이 그 대화를 잇게 한다.
+  async function reopen(id) {
+    setHistory({ loading: true });
+    try {
+      const loaded = chatHistoryMessages(await getChatConversation(id));
+      if (!loaded) throw new Error("대화 내용을 확인하지 못했습니다. 다시 시도해 주세요.");
+      setMessages(loaded); setConversationId(id); setPendingQuestion(""); setError(""); setHistory(null);
+      input.current?.focus();
+    } catch (cause) { setHistory({ error: cause.message || "대화를 열지 못했습니다." }); }
   }
   async function submit(event, retry = false, preset = null) {
     event?.preventDefault();
@@ -107,7 +126,7 @@ export default function AgentChat() {
     request.current = controller;
     // 예시 질문은 재시도처럼 입력 중이던 글을 지우지 않는다.
     updateDraft({ type: "send", question, retry: retry || preset != null });
-    setSending(true); setStage(null); setError(""); setPendingQuestion(question);
+    setSending(true); setStage(null); setError(""); setPendingQuestion(question); setHistory(null);
     try {
       const result = await streamChat(question, conversationId, {
         signal: controller.signal, onProgress: (next) => { if (!controller.signal.aborted) setStage(next); },
@@ -143,17 +162,29 @@ export default function AgentChat() {
           <p className={`chat-connection is-${apiActive == null ? "checking" : apiActive ? "active" : "inactive"}`} role="status" title="답변 서비스 연결 상태">
             <span className="chat-connection-dot" aria-hidden="true" /><span className="sr-only">답변 서비스 연결 상태: </span>{apiActive == null ? "확인 중" : apiActive ? "활성화" : "비활성화"}
           </p></div></div>
-        <div className="chat-actions"><button type="button" onClick={startNew} disabled={sending || (!messages.length && !pendingQuestion)} aria-label="새 대화 시작">새 대화</button>
+        <div className="chat-actions"><button type="button" onClick={toggleHistory} disabled={sending} aria-pressed={Boolean(history)}>지난 대화</button>
+          <button type="button" onClick={startNew} disabled={sending || (!messages.length && !pendingQuestion)} aria-label="새 대화 시작">새 대화</button>
           <button type="button" className="chat-close" onClick={close} aria-label="채팅 닫기">×</button></div>
       </header>
       <div className="chat-transcript" ref={transcript} role="log" aria-label="물샘이 대화" aria-live="polite" aria-relevant="additions" aria-busy={sending} tabIndex={0}>
-        {!messages.length && !pendingQuestion && <div className="chat-welcome">
+        {history && <div className="chat-welcome chat-history">
+          <h3>지난 대화</h3>
+          {history.loading && <p className="chat-loading" role="status"><span aria-hidden="true" />불러오는 중…</p>}
+          {history.error && <p role="alert">{history.error}</p>}
+          {history.items && (history.items.length
+            ? <div className="chat-examples">{history.items.map((item) => <button key={item.id} type="button" onClick={() => reopen(item.id)}>
+              <strong>{item.title}</strong><small>{collectionTime(item.updated_at)} · 질문 {item.turns}개</small></button>)}</div>
+            : <p>남아 있는 지난 대화가 없습니다.</p>)}
+          <p className="chat-welcome-note">마지막으로 쓴 날부터 30일 동안 보관합니다. 담당 사업소가 바뀌면 그 전의 대화는 보이지 않습니다.</p>
+          <button type="button" className="text-button" onClick={() => setHistory(null)}>대화로 돌아가기</button>
+        </div>}
+        {!history && !messages.length && !pendingQuestion && <div className="chat-welcome">
           <h3>어떤 자료를 찾아드릴까요?</h3>
           <p>역명과 날짜를 알려 주시면<br />사용량과 이상 징후를 확인해 드립니다.</p>
           <div className="chat-examples">{["최근 7일 동안 경고가 나온 역을 알려 주세요", "경복궁역은 2025년 1월 1일부터 오늘까지 주의가 몇 번 있었나요?", "석촌역의 최근 7일 사용량을 그 전 7일과 비교해 주세요"].map((question) => <button type="button" key={question} onClick={(event) => submit(event, false, question)}>{question}<span aria-hidden="true">↗</span></button>)}</div>
           <p className="chat-welcome-note">답변 아래 출처에서 날짜별 상세 자료를 확인하세요.</p>
         </div>}
-        {messages.map((message, index) => <article key={index} className={`chat-message is-${message.role}`} aria-label={message.role === "user" ? "내 질문" : "물샘이 답변"}>
+        {!history && messages.map((message, index) => <article key={index} className={`chat-message is-${message.role}`} aria-label={message.role === "user" ? "내 질문" : "물샘이 답변"}>
           {message.role === "assistant" ? <>
             <span className="chat-speaker"><img className="chat-speaker-avatar" src={mulsaemiProfile} alt="" />물샘이</span>
             <AnswerBody text={message.content} />

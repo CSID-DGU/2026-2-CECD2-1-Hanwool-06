@@ -585,6 +585,18 @@ def chat_status(user=Depends(auth.current_user)):
     return {'active': chat_agent.connection_active()}
 
 
+@app.get('/api/chat/conversations')
+def chat_conversations(user=Depends(auth.current_user)):
+    return {'conversations': chat_agent.conversations(user['id'])}
+
+
+@app.get('/api/chat/conversations/{conversation_id}')
+def chat_conversation(conversation_id: str, user=Depends(auth.current_user)):
+    if not re.fullmatch(r'[a-f0-9]{32}', conversation_id):
+        raise HTTPException(404, '대화를 찾을 수 없습니다.')
+    return chat_agent.conversation(user['id'], conversation_id)
+
+
 def chat_message(body: Chat):
     if not body.message.strip() or any(ord(char) < 32 and char not in '\n\r\t' for char in body.message):
         raise HTTPException(422, '질문은 공백을 제외한 1~2000자로 입력하세요.')

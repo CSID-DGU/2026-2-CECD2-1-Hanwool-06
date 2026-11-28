@@ -127,6 +127,9 @@ export const getCollection = () => request("/collection");
 export const startCollection = (meter_id) => request("/collection", { method: "POST", body: meter_id ? { meter_id } : {} });
 export const getSummary = (date) => request(`/summary?${new URLSearchParams(date ? { date } : {})}`);
 export const getChatStatus = (signal) => request("/chat/status", { signal });
+// 계정의 지난 대화 목록과, 그중 하나의 질문·답(출처 포함).
+export const getChatConversations = () => request("/chat/conversations");
+export const getChatConversation = (id) => request(`/chat/conversations/${encodeURIComponent(id)}`);
 // refresh: 저장된 분석이 있어도 새로 분석한다(없으면 저장된 분석을 그대로 돌려받는다).
 export const analyzeCause = (meter_id, date, refresh = false) => request("/analyze", { method: "POST", body: { meter_id, date, ...(refresh ? { refresh: true } : {}) } });
 export const sendAlert = (meter_id, date) => request("/alert", { method: "POST", body: { meter_id, date } });
