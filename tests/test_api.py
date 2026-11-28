@@ -1270,6 +1270,43 @@ class ApplicationTest(unittest.TestCase):
             collection.worker(stop)
         auto.assert_called_once_with()
 
+    def test_alert_mail_carries_the_saved_cause_analysis(self):
+        # 사용자 요청(2026-11-29): 원인 분석 기능이 있는데 알림 메일에는 왜 함께 가지 않는가. 저장된 분석이 있으면 메일에 싣는다.
+        import email
+        self.login()
+        body = {'meter_id': '000000001', 'date': '2026-08-31'}
+        self.assertNotIn('원인 분석', mailer.build_alert_html({'역명': '동부역 2호선', '날짜': '2026-08-31', '심각도': '경고'}))   # 분석이 없으면 싣지 않는다
+        analysis = {'primary_cause': '밤에도 줄지 않아 누수 가능성이 있습니다.', 'confidence': '보통', 'reasons': ['근거 <b>하나</b>', '근거 둘'],
+                    'events': [{'title': '인근 상수도 공사', 'date': '2026-08-30', 'source': 'https://example.com/a'}],
+                    'recommendation': ['계량기 지침 확인', '화장실 점검'], 'is_calendar_effect': False}
+        service = Mock()
+        service.responses.create.return_value = Mock(output_text=json.dumps(analysis, ensure_ascii=False))
+        with patch.object(config, 'OPENAI_API_KEY', 'mock'), patch.object(main.agent, 'OpenAI', return_value=service):
+            self.client.post('/api/analyze', json=body)
+        outbox = []
+
+        class Smtp:
+            def __init__(self, *args, **kwargs): pass
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def starttls(self, **kwargs): pass
+            def login(self, *args): pass
+            def sendmail(self, sender, recipients, message):
+                outbox.append(message)
+                return {}
+        self.create_manager()   # 동부 사업소의 받는 사람
+        with patch.object(config, 'SMTP_USER', 'sender@example.com'), patch.object(config, 'SMTP_PASS', 'x' * 16), \
+                patch.object(config, 'ALERT_FROM', 'sender@example.com'), patch.object(mailer.smtplib, 'SMTP', Smtp):
+            self.assertTrue(self.client.post('/api/alert', json=body).json()['sent'])
+        message = email.message_from_string(outbox[0]) if isinstance(outbox[0], str) else email.message_from_bytes(outbox[0])
+        text, html = (part.get_payload(decode=True).decode() for part in message.walk() if not part.is_multipart())
+        for expected in ('원인 분석', '밤에도 줄지 않아 누수 가능성이 있습니다.', '확신도 보통', '근거 &lt;b&gt;하나&lt;/b&gt;', '인근 상수도 공사 (2026-08-30)',
+                         '계량기 지침 확인', 'AI가 추정한 내용'):
+            self.assertIn(expected, html)
+        self.assertNotIn('https://example.com/a', html)   # 외부 링크는 싣지 않는다(링크가 든 메일은 기관 메일 서버가 거르기 쉽다)
+        self.assertRegex(text, r'근거 <b>하나</b>\s*\n\s*근거 둘')   # 글자 본문에서도 항목이 줄마다 나뉜다
+        self.assertRegex(text, r'계량기 지침 확인\s*\n\s*화장실 점검')
+
     def test_mail_names_the_station_the_way_the_screen_does(self):
         self.login()
         with db.connect() as c:

@@ -51,6 +51,7 @@ test("help states the current rules of the screens, not the old ones", () => {
   assert.match(all, /지난 대화/);            // 물샘이 대화는 계정에 남는다
   assert.match(all, /묶는 단위/);            // 통계의 역·계량기 단위
   assert.match(all, /매일 08:30부터 그날의 주의·경고를 자동으로 분석/);   // 원인 분석은 자동으로 해 두고 저장된다
+  assert.match(all, /원인 분석이 있으면 메일에 함께/);                      // 알림 메일에 원인 분석이 실린다
   assert.match(all, /시간대별/);              // 실증(동묘): 심야 사용량을 물었다. 하루 단위만 있다는 것을 알린다
   assert.match(all, /입금전용계좌/);          // 청구서에 입금계좌가 나온다
   assert.match(all, /상위 3%/);               // 실증(태릉): 정상 범위와 판정 기준을 물었다

@@ -748,9 +748,13 @@ def read_report(report_id: int, user=Depends(auth.current_user)):
 
 
 def alert_mail(item, note=''):
-    """이상 알림 메일의 제목과 본문. 서버 관리자의 시험 메일도 같은 것을 쓴다(note: 시험 메일 표시 문단)."""
+    """이상 알림 메일의 제목과 본문. 그날 그 계량기의 저장된 원인 분석이 있으면 함께 싣는다(없으면 수치만 간다).
+    서버 관리자의 시험 메일도 같은 것을 쓴다(note: 시험 메일 표시 문단)."""
     name = catalog.with_line(item['역명'])
-    return f"[{item['심각도']}] {name} 수도 사용량 확인 ({item['날짜']})", mailer.build_alert_html(item | {'역명': name}, note)
+    with db.connect() as c:
+        saved = agent.saved_analysis(c, item)
+    return (f"[{item['심각도']}] {name} 수도 사용량 확인 ({item['날짜']})",
+            mailer.build_alert_html(item | {'역명': name}, note, json.loads(saved['analysis']) if saved else None))
 
 
 @app.post('/api/alert')
