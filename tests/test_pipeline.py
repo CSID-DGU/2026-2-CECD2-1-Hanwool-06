@@ -194,6 +194,9 @@ class PipelineTest(unittest.TestCase):
             duplicate['details'] = [detail | change]
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'Conflicting'):
                 water.fetch_month(session, METERS[0], '2026-06')
+        # 이 실패는 이름이 따로 있어, 수집 기록과 화면 문구에서 다른 실패와 구분된다
+        with self.assertRaises(water.ConflictingReadings):
+            water.fetch_month(session, METERS[0], '2026-06')
 
     def test_latest_daily_readings_fill_unbilled_days_and_reuse_one_query(self):
         def payload(days):

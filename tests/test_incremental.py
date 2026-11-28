@@ -131,6 +131,21 @@ class IncrementalTest(unittest.TestCase):
         self.assertTrue(result['retryable'])
         self.assertEqual(catalog.data_sources()[0]['000000001']['usage'][0]['date'], '2026-05-31')
 
+    def test_conflicting_readings_for_one_day_are_named_in_the_collection_message(self):
+        # 실증(6): 총괄이 매달 10일쯤 아리수 고지서가 만들어질 때 수집 오류가 난다고 했다. 원인은 서버 기록으로 확인해야 하는데,
+        # 의심 지점인 "같은 날의 검침값이 납기 묶음마다 다르다"가 일어나면 다른 실패와 섞이지 않게 문구를 따로 쓴다.
+        from back.pipelines.daily_water.scraper import ConflictingReadings
+        def fetch(_session, _meter, month, **kwargs):
+            if month == '2026-06':
+                raise ConflictingReadings('Conflicting Arisu daily observations')
+            return [self.row('2026-05-31')] if month == '2026-05' else []
+        with patch.object(inc, 'fetch_month', side_effect=fetch), patch.object(inc, 'collect_bills', return_value={'rows': [], 'errors': []}):
+            result = inc.collect_meter(self.meter)
+        self.assertEqual(result['status'], 'partial')
+        self.assertIn('2026-06 일일 사용량: 아리수가 같은 날의 검침값을 서로 다르게 보내', result['message'])
+        self.assertNotIn('2026-06 일일 사용량 조회에 실패했습니다', result['message'])
+        self.assertEqual(result['daily_rows'], 1)   # 다른 달의 자료는 그대로 저장한다
+
     def test_configuration_and_login_failures_are_distinct(self):
         for error, status, message in [(ConfigurationError(), 'configuration_required', '설정'),
                                        (LoginError(), 'failed', '로그인')]:

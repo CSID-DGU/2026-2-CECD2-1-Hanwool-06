@@ -93,6 +93,11 @@ def _archive_readings(archive_dir, payload, expected, endpoint, params, name):
         _save_reading_statuses(archive_dir, payload, expected)
 
 
+class ConflictingReadings(ValueError):
+    """아리수가 같은 사용일의 검침값을 납기 묶음마다 다르게 보냈다. 어느 값이 맞는지 정할 수 없어 그 달을 저장하지 않는다.
+    이름을 따로 두어 수집 기록과 화면 문구에서 다른 실패와 구분한다(실증: 매달 10일쯤 고지서 생성 때 수집 오류가 난다는 보고의 의심 지점)."""
+
+
 def _save_reading_statuses(archive_dir, payload, expected):
     """Merge source statuses for display; raw responses retain unindexable rows."""
     expected = customer_number(expected)
@@ -168,7 +173,7 @@ def _reading_rows(payload, meter, ym, *, issues=None):
             core = (measured, float(pointer) if pointer else None, float(usage))
             if observed in seen:
                 if seen[observed] != core:
-                    raise ValueError("Conflicting Arisu daily observations")
+                    raise ConflictingReadings("Conflicting Arisu daily observations")
                 continue  # The same reading can appear under more than one due-month group.
             seen[observed] = core
             rows.append(dict(zip(FIELDS, [expected, meter["station_name"], str(due),

@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from back.api import catalog, config, db
 from back.api.import_data import upsert_bill_summaries
 from back.pipelines.common import collection_lock, customer_number, merge_csv, today, write_json
-from back.pipelines.daily_water.scraper import FIELDS, fetch_day_statuses, fetch_month, fetch_smart_status
+from back.pipelines.daily_water.scraper import FIELDS, ConflictingReadings, fetch_day_statuses, fetch_month, fetch_smart_status
 from back.pipelines.refresh import publish_data
 from back.scripts.billing_etl.crawl_bills import collect_bills
 from back.scripts.billing_etl.i121_crawler.auth import (RELATIONS, ConfigurationError, CustomerAccessError, LoginError,
@@ -259,6 +259,10 @@ def _collect(meter, session, notify):
         except LoginError:
             errors.append("아리수 인증이 만료되었습니다")
             break
+        except ConflictingReadings:
+            # 다음 수집 때 아리수가 한 가지 값으로 보내면 저장된다. 다른 달은 그대로 진행한다.
+            logger.warning("Water query %s failed (ConflictingReadings)", month)
+            errors.append(f"{month} 일일 사용량: 아리수가 같은 날의 검침값을 서로 다르게 보내 이 달은 저장하지 않았습니다")
         except Exception as exc:
             logger.warning("Water query %s failed (%s)", month, type(exc).__name__)
             errors.append(f"{month} 일일 사용량 조회에 실패했습니다")
