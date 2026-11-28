@@ -1047,6 +1047,32 @@ class ApplicationTest(unittest.TestCase):
                 self.assertEqual((month['billed_won'], month['billed_usage_ton'], month['bill_count'], month['summary_bill_count']),
                                  tuple(stats[month['month']][key] for key in ('billed_won', 'billed_usage_ton', 'bill_count', 'summary_bill_count')))
 
+    def test_deposit_accounts_reach_only_the_bill_screen_of_staff_in_scope(self):
+        # 입금계좌는 청구서 화면과 조회내역 PDF에만 나간다. Excel과 물샘이 조회에는 싣지 않는다.
+        from back.rag.tools import ChatTools
+        self.login()
+        self.create_manager(office='서부')
+        account = {'은행': '신한은행', '계좌': '561-000-00000001'}
+        with db.connect() as c:
+            c.execute('UPDATE bills SET payload=? WHERE meter_id=?', (json.dumps({'ym': '2026-08', '사용량': 32, '납부금액': 123000, '입금전용계좌': [account]}), '000000001'))
+        shown = self.client.get('/api/data').json()['bills']['000000001']['bills'][0]
+        self.assertEqual(shown['입금전용계좌'], [account])
+        manager = TestClient(main.app, base_url='http://localhost')
+        self.login(manager, 'staff@example.com', 'ManagerPass!234')   # 서부 담당자
+        self.assertNotIn('561-000-00000001', manager.get('/api/data').text)
+        manager.close()
+        exported = self.client.get('/api/export.xlsx', params={'kind': 'bills'}).content
+        workbook = load_workbook(io.BytesIO(exported), read_only=True)
+        cells = [str(value) for row in workbook.active.values for value in row]
+        workbook.close()
+        self.assertFalse([cell for cell in cells if '입금전용계좌' in cell or '561-000' in cell])
+        tools = ChatTools(None, store=Mock())
+        billing = tools.execute('get_billing', {'meter_ref': None, 'station': None, 'line': None, 'office': None, 'start_month': '2026-08', 'end_month': '2026-08'})
+        self.assertEqual(billing['total']['billed_won'], 246000)
+        self.assertNotIn('561-000', json.dumps([billing, tools.sources, tools.evidence], ensure_ascii=False))
+        pdf = self.client.get('/api/bills/000000001:2026-08:정기분/pdf')
+        self.assertIn('신한은행561-000-00000001', ''.join(PdfReader(io.BytesIO(pdf.content)).pages[0].extract_text().split()))
+
     def test_detailed_groundwater_bill_does_not_become_zero_water_usage(self):
         self.login()
         with db.connect() as c:

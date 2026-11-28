@@ -72,6 +72,11 @@ def bill_pdf(meter: dict, bill: dict) -> bytes:
         ["전자수용가번호", bill.get("전자수용가번호") or metadata.get("전자수용가번호"),
          "전자납부번호", bill.get("전자납부번호") or metadata.get("전자납부번호")],
     ], [32, 55, 32, 55]))
+    # 그 청구서에서 읽은 고객전용입금계좌. 읽지 못한 청구서에는 줄을 만들지 않는다(다른 청구서의 계좌로 채우지 않는다).
+    accounts = [f"{a['은행']} {a['계좌']}" for a in bill.get("입금전용계좌") or [] if isinstance(a, dict) and a.get("은행") and a.get("계좌")]
+    if accounts:   # 은행이 13곳이라 표로 그리면 한 장을 넘는다. 작은 글씨 한 단락으로 적는다.
+        tiny = ParagraphStyle("tiny", parent=small, fontSize=7.5, leading=10.5)
+        flow += [Spacer(1, 2 * mm), p("입금전용계좌 (예금주 서울아리수, 입금액이 청구 금액과 같아야 수납됩니다)  " + "  ·  ".join(accounts), tiny)]
     amount_label = "납부금액" if bill.get("납부금액") is not None else "부과금액"
     flow += [Spacer(1, 7 * mm), p(amount_label + "  " + _amount(bill.get(amount_label)) + " 원", title), Spacer(1, 5 * mm)]
     flow.append(table([

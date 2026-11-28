@@ -128,6 +128,26 @@ async function rendering(run) {
   finally { await server.close(); }
 }
 
+test("the bill shows the deposit accounts read from that bill, and says so when it has none", async () => {
+  await rendering(async (render) => {
+    const bill = (ym, extra = {}) => ({ id: `a:${ym}:정기분`, ym, year: Number(ym.slice(0, 4)), month: Number(ym.slice(5)), gubun: "정기분", 납부금액: 1000, 사용량: 10, ...extra });
+    const accounts = [{ 은행: "신한은행", 계좌: "561-000-00000001" }, { 은행: "우체국", 계좌: "700000-01-000001" }];
+    const data = (bills) => ({
+      meters: [{ id: "a", customer_number: "000000001", station_id: "s", station_name: "테스트역", line: "1", provider: "arisu", active: 1, daily_enabled: 0 }],
+      bills: { a: { bills } }, daily: {}, risk: {}, status: {},
+    });
+    const withAccounts = await render("/src/pages/Detail/DetailPage.jsx", { data: data([bill("2026-09"), bill("2026-10", { 입금전용계좌: accounts })]), hash: "#/detail?meter=a" });
+    assert.match(withAccounts, /입금전용계좌/);
+    assert.match(withAccounts, /신한은행<\/span><b>561-000-00000001<\/b>/);
+    assert.match(withAccounts, /우체국<\/span><b>700000-01-000001<\/b>/);
+    assert.match(withAccounts, /예금주 서울아리수/);
+    // 계좌를 읽지 못한 청구서에는 다른 청구서의 계좌를 대신 보이지 않고, 없다고 알린다
+    const without = await render("/src/pages/Detail/DetailPage.jsx", { data: data([bill("2026-09", { 입금전용계좌: accounts }), bill("2026-10")]), hash: "#/detail?meter=a" });
+    assert.match(without, /이 청구서에서는 입금계좌를 읽지 못했습니다/);
+    assert.doesNotMatch(without, /561-000-00000001/);
+  });
+});
+
 test("the meter list has a checkbox per row and a sum row for usage or paid amount", async () => {
   await rendering(async (render) => {
     const stations = [

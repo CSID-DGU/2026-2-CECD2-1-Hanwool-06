@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { won, signedPct, pct1, billGroundwater, billLabel, billNoticeNumber, billUsage, billWindow, CHART_COLORS } from "./data";
+import { won, signedPct, pct1, billAccounts, billGroundwater, billLabel, billNoticeNumber, billUsage, billWindow, CHART_COLORS } from "./data";
 import { EmptyNote, SectionTitle } from "./ui";
 import LineChart from "./LineChart";
 import { pdfUrl } from "../../api.js";
@@ -26,6 +26,7 @@ function BillContent({ station, line }) {
   const payment = bill.납부금액 ?? bill.부과금액 ?? null;
   const paymentLabel = bill.납부금액 != null ? "납부금액" : "부과금액";
   const additionalFees = ["계량기대금", "설치비", "연체금"].filter((key) => bill[key] != null);
+  const accounts = billAccounts(bill);
 
   const years = useMemo(() => [...new Set(bills.map((b) => b.year))].sort(), [bills]);
   const monthsOfYear = useMemo(
@@ -129,6 +130,15 @@ function BillContent({ station, line }) {
         <div className="dt-bill-pay">
           <span>{paymentLabel}</span>
           <strong>{nz(payment)}원</strong>
+        </div>
+
+        {/* 이 청구서의 아리수 "납부 상세" 화면에 적힌 고객전용입금계좌. 읽지 못한 청구서에는 다른 청구서의 계좌를 대신 보이지 않는다(실증, 화곡) */}
+        <div className="dt-bill-accounts">
+          <strong>입금전용계좌</strong>
+          {accounts.length ? <>
+            <ul>{accounts.map((account) => <li key={account.은행}><span>{account.은행}</span><b>{account.계좌}</b></li>)}</ul>
+            <small>예금주 서울아리수. 입금액이 청구 금액과 같아야 수납됩니다. 아리수 상세 화면에서 읽은 계좌이니 납부 전에 원본과 한 번 더 확인하세요.</small>
+          </> : <small>이 청구서에서는 입금계좌를 읽지 못했습니다. 계좌는 정보 업데이트 때 아리수 상세 화면에서 읽으며, 최근 두세 달의 청구서부터 채워집니다.</small>}
         </div>
 
         <table className="dt-bill-grid">

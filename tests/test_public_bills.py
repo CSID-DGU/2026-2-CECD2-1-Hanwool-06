@@ -64,6 +64,22 @@ class PublicBillsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             public.parse_public_detail(detail().replace('data-mkey="000000001"', 'data-mkey="000000002"'), bill)
 
+    def test_detail_reads_the_customer_deposit_accounts_printed_on_the_bill(self):
+        # 실증(화곡): 원본 청구서처럼 입금계좌번호를 보고 싶다. 아리수 "납부 상세" 화면에 고객전용입금계좌 표가 있다(2026-11-29 화면 구조 확인).
+        accounts = """<table class="deposit" summary="고객전용입금계좌 정보를 제공합니다."><caption>고객전용입금계좌 정보를 제공합니다.</caption>
+          <thead><tr><th scope="col"> 고객전용입금계좌 </th></tr></thead><tbody><tr><td><ul>
+          <li><span>신한은행 :</span><span class="account-number">561-000-00000001</span><button>복사</button></li>
+          <li><span>우체국 :</span><span class="account-number">700000-01-000001</span><button>복사</button></li>
+          <li><span>빈 은행 :</span><span class="account-number"></span><button>복사</button></li>
+          <li><span>이상한 값 :</span><span class="account-number">계좌 준비 중</span><button>복사</button></li>
+          </ul></td></tr></tbody></table>"""
+        bill = public.parse_public_list(listing(), '000000001', '가역', '2026-08', '2026-09')[0]
+        details = public.parse_public_detail(detail() + accounts, bill)
+        self.assertEqual(details['입금전용계좌'], [{'은행': '신한은행', '계좌': '561-000-00000001'}, {'은행': '우체국', '계좌': '700000-01-000001'}])
+        self.assertEqual(details['총사용량'], 0)   # 은행 줄을 다른 항목으로 읽지 않는다
+        # 표가 없는 화면이면 항목을 만들지 않는다. "계좌가 없다"와 "읽지 못했다"를 섞지 않는다.
+        self.assertNotIn('입금전용계좌', public.parse_public_detail(detail(), bill))
+
     def test_supplementary_notice_uses_verified_form_and_its_own_detail_identity(self):
         html = listing().replace('data-goji-gubun="1"', 'data-goji-gubun="2"')
         html = html.replace('data-cstmidno="000000001"', 'data-cstmidno="900000001"')

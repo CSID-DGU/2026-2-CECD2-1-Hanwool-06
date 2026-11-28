@@ -340,6 +340,24 @@ class CatalogCheck(unittest.TestCase):
         self.assertEqual(bill['총사용량'], 12)
         self.assertIsNone(catalog.bill_usage(bill))
 
+    def test_deposit_accounts_are_kept_with_the_bill_they_were_printed_on(self):
+        accounts = [{'은행': '신한은행', '계좌': '561-000-00000001'}, {'은행': '우체국', '계좌': '700000-01-000001'}]
+        row = {'mkey': '000000001', 'napgi': '2026-04-30', 'gubun': '정기분', 'bugwa_amount_won': 999, 'detail_source': 'i121_public_detail',
+               'details': {'납부금액': 999, '입금전용계좌': accounts + [{'은행': '', '계좌': '1'}, '잘못된 값', {'은행': '은행' * 30, '계좌': '1-2'}]}}
+        stored = lambda: json.loads(conn.execute("SELECT payload FROM bills WHERE period='2026-04'").fetchone()[0])
+        with db.connect() as conn:
+            import_data.upsert_bill_summaries(conn, [row])
+            self.assertEqual(stored()['입금전용계좌'], accounts)   # 모양이 어긋난 값은 버린다
+            # 상세 없이 목록만 다시 받으면 계좌는 그대로 둔다
+            import_data.upsert_bill_summaries(conn, [{k: v for k, v in row.items() if k != 'details'}])
+            self.assertEqual(stored()['입금전용계좌'], accounts)
+            # 상세를 다시 읽었는데 계좌 표가 바뀌었으면 그 청구서의 계좌를 바꾼다
+            import_data.upsert_bill_summaries(conn, [row | {'details': {'납부금액': 999, '입금전용계좌': accounts[:1]}}])
+            self.assertEqual(stored()['입금전용계좌'], accounts[:1])
+            # 다른 청구서에는 옮겨 가지 않는다
+            import_data.upsert_bill_summaries(conn, [row | {'napgi': '2026-05-31', 'details': {'납부금액': 100}}])
+            self.assertNotIn('입금전용계좌', json.loads(conn.execute("SELECT payload FROM bills WHERE period='2026-05'").fetchone()[0]))
+
     def test_live_details_update_values_without_inventing_water_from_groundwater(self):
         rows = [{'mkey': '000000001', 'napgi': '2026-04-30', 'gubun': '정기분', 'bugwa_amount_won': 999,
                  'detail_source': 'i121_public_detail', 'details': {'납부금액': 0, '차감금액': None,

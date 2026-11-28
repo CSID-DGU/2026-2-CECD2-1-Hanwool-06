@@ -168,6 +168,17 @@ def parse_public_detail(html, bill):
             for row in rows:
                 if len(row) == 2 and row[0] in ('체납금액', '미납금액'):
                     details['체납액' if row[0] == '체납금액' else '미납액'] = _amount(row[1])
+        elif '고객전용입금계좌' in caption:
+            # 이 청구서의 납부용 계좌. 은행마다 한 줄이다: <li><span>신한은행 :</span><span class="account-number">…</span><button>복사</button></li>
+            # 표가 있으면 읽은 만큼(없으면 빈 목록) 남기고, 표가 없는 화면에서는 항목을 만들지 않는다. 실증(화곡): 원본처럼 입금계좌를 보고 싶다.
+            accounts = []
+            for li in table.find_all('li'):
+                bank, number = li.find('span'), li.select_one('.account-number')
+                bank = _clean(bank.get_text()).rstrip(':').strip() if bank else ''
+                number = _clean(number.get_text()) if number else ''
+                if 0 < len(bank) <= 20 and re.fullmatch(r'[\d-]{6,30}', number):
+                    accounts.append({'은행': bank, '계좌': number})
+            details['입금전용계좌'] = accounts
     for p in soup.select('p.textInfo'):
         period = re.search(r'사용기간\s+(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일\s*~\s*(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일', p.get_text())
         if period:

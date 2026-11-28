@@ -18,6 +18,14 @@ export const CHART_COLORS = { usage: "#17288b", riders: "#0e7c7b", fee: "#8a6d3b
 const baseName = (name) => String(name || "").replace(/\d+$/, "");
 const sorted = (series = []) => [...series].sort((a, b) => a.date.localeCompare(b.date));
 
+// 그 청구서의 아리수 "납부 상세" 화면에서 읽은 고객전용입금계좌(은행, 계좌). 모양이 맞는 줄만 돌려준다.
+// 없으면 빈 목록이다. 다른 청구서의 계좌로 채우지 않는다. 실증(화곡): 원본 청구서처럼 입금계좌번호를 보고 싶다.
+export function billAccounts(bill) {
+  const list = Array.isArray(bill?.입금전용계좌) ? bill.입금전용계좌 : [];
+  return list.filter((a) => a && typeof a.은행 === "string" && a.은행 && typeof a.계좌 === "string" && a.계좌)
+    .map((a) => ({ 은행: a.은행, 계좌: a.계좌 }));
+}
+
 // 자료 확인의 이유 한 줄. note: 위험도 행(또는 업무 요약 항목)의 reason·days.
 export function dataCheckText(note) {
   if (note?.reason === "값 그대로") return `원격검침 값 ${note.days}일째 그대로`;

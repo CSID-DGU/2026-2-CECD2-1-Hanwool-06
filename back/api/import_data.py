@@ -75,6 +75,11 @@ def upsert_bill_summaries(conn, rows):
         detailed_values.update({key: str(details[key]) for key in ('periodStart', 'periodEnd', '납기일', '주소', '고지서성명',
                                '전자수용가번호', '전자납부번호', '업종', '계량기번호', '구경', '납부방법') if details.get(key)})
         bill.update(detailed_values)
+        if isinstance(details.get('입금전용계좌'), list):
+            # 그 청구서의 아리수 "납부 상세" 화면에 적힌 고객전용입금계좌. 모양이 맞는 줄만 두고, 다른 청구서로 옮기지 않는다.
+            bill['입금전용계좌'] = [{'은행': a['은행'], '계좌': a['계좌']} for a in details['입금전용계좌'][:20]
+                                 if isinstance(a, dict) and isinstance(a.get('은행'), str) and isinstance(a.get('계좌'), str)
+                                 and 0 < len(a['은행']) <= 20 and re.fullmatch(r'[\d-]{6,30}', a['계좌'])]
         source = 'i121_public_detail' if detailed_values and row.get('detail_source') == 'i121_public_detail' else old['source'] if old else 'i121_summary'
         bill["detail_available"] = catalog.number(bill.get("납부금액")) is not None
         bill["summary_only"] = not (detailed_values or source in ('details_csv', 'i121_public_detail')

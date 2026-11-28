@@ -52,6 +52,7 @@ test("help states the current rules of the screens, not the old ones", () => {
   assert.match(all, /묶는 단위/);            // 통계의 역·계량기 단위
   assert.match(all, /저장된 분석 보기/);      // 원인 분석은 저장된다
   assert.match(all, /시간대별/);              // 실증(동묘): 심야 사용량을 물었다. 하루 단위만 있다는 것을 알린다
+  assert.match(all, /입금전용계좌/);          // 청구서에 입금계좌가 나온다
   assert.doesNotMatch(all, /로그아웃하면 화면의 대화가 지워집니다\./);   // 설명서의 옛 문장
 });
 

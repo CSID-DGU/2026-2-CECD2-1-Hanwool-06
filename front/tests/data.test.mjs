@@ -585,3 +585,12 @@ test("collection results put failures first, then partial, then items to check, 
   assert.equal(collectionResultRank(undefined), 2);   // 모르는 상태는 확인 필요로 둔다
   assert.deepEqual(sortCollectionItems(), []);
 });
+
+// 실증(화곡): 원본 청구서처럼 입금계좌번호를 보고 싶다. 그 청구서에서 읽은 계좌만 보이고, 없으면 지어내지 않는다.
+import { billAccounts } from "../src/pages/Detail/data.js";
+test("a bill lists only well-formed deposit accounts read from that bill", () => {
+  const accounts = [{ 은행: "신한은행", 계좌: "561-000-00000001" }, { 은행: "우체국", 계좌: "700000-01-000001" }];
+  assert.deepEqual(billAccounts({ 입금전용계좌: accounts }), accounts);
+  assert.deepEqual(billAccounts({ 입금전용계좌: [...accounts, { 은행: "", 계좌: "1" }, null, "x", { 은행: "은행", 계좌: 12 }] }), accounts);
+  for (const bill of [{}, null, { 입금전용계좌: "561-000" }, { 입금전용계좌: [] }]) assert.deepEqual(billAccounts(bill), []);
+});
