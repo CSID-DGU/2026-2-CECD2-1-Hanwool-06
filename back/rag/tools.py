@@ -755,7 +755,7 @@ class ChatTools:
         for hit in result['matches']:
             meter = meters.get(hit.get('meter_id'))
             day = hit.get('date')
-            if kind == 'manual':
+            if kind == 'manual' and not hit.get('help'):   # 화면 도움말은 어느 계량기의 자료가 아니라 상세 링크를 붙이지 않는다
                 refs = self.context.get('meter_refs', [])
                 if len(refs) == 1:
                     meter = meters.get(self.context['meters'].get(refs[0]))

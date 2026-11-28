@@ -1,10 +1,17 @@
-"""NCP에 등록된 문서의 작은 어휘 검색. 문서 내용은 지시문이 아닌 인용 자료다."""
+"""NCP에 등록된 문서와 화면 도움말의 작은 어휘 검색. 문서 내용은 지시문이 아닌 인용 자료다."""
 from __future__ import annotations
 
+import json
 import re
 from datetime import date
+from functools import lru_cache
+from pathlib import Path
 
 from .storage import ChatStorageError, decode_json
+
+# 화면 오른쪽 위 "도움말"의 글. 물샘이도 이 파일에서 사용법·메뉴 위치·판정 기준을 찾으므로 버킷에 문서를 올리지 않아도 답한다.
+# 실증(종로·태릉): 자료가 어느 메뉴에 있는지, 사용법과 판정 기준을 물었더니 "참고할 안내문이 없다"고 했다.
+HELP_FILE = Path(__file__).resolve().parents[2] / 'front/src/help.json'
 
 
 def _terms(text):
@@ -25,10 +32,43 @@ def _score(query, text):
     return score if score >= .18 else 0
 
 
+@lru_cache(maxsize=2)
+def _help_sections(stamp):
+    """도움말의 묶음마다 (주제 id, 순번, 제목, 글, 볼 수 있는 계정). stamp(파일 수정 시각)가 바뀌면 다시 읽는다."""
+    topics = json.loads(HELP_FILE.read_text(encoding='utf-8'))
+    return [(topic['id'], number, f"도움말: {topic['title']} · {section['heading']}", '\n'.join(section['items']),
+             section.get('only') or topic.get('only'))
+            for topic in topics for number, section in enumerate(topic['sections'])]
+
+
+def help_matches(query, office_ids):
+    """질문과 맞는 도움말 묶음. 총괄·서버 관리자용 묶음은 전체 범위 계정(office_ids=None)에만 주고,
+    서버 관리자 전용 묶음은 물샘이로는 누구에게도 주지 않는다. 파일을 읽을 수 없으면 빈 목록이다."""
+    try:
+        sections = _help_sections(HELP_FILE.stat().st_mtime_ns)
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    matches = []
+    for topic, number, title, text, only in sections:
+        if only == 'server' or only == 'admin' and office_ids is not None:
+            continue
+        score = _score(query, title + '\n' + text)
+        if score:
+            matches.append({'title': title, 'text': text[:1400], 'score': score, 'document': f'help/{topic}',
+                            'section': (number, 0), 'kind': 'manual', 'help': True})
+    return matches
+
+
+def _ranked(matches):
+    # 점수가 같으면 등록 문서(현장 지침)가 화면 도움말보다 먼저다.
+    return sorted(matches, key=lambda row: (-row['score'], bool(row.get('help')), row['document'], row['section']))[:3]
+
+
 def retrieve(store, query, kind, office_ids, meters):
+    helps = help_matches(query, office_ids) if kind == 'manual' else []
     raw = store.read('rag/index.json', 128 * 1024, optional=True)
     if raw is None:
-        return {'registered': False, 'matches': []}
+        return {'registered': bool(helps), 'matches': _ranked(helps)}
     index = decode_json(raw)
     docs = index.get('documents') if isinstance(index, dict) else None
     if not isinstance(docs, list) or len(docs) > 24:
@@ -96,5 +136,4 @@ def retrieve(store, query, kind, office_ids, meters):
                     matches.append({'title': title[:200], 'text': text[:1400], 'score': score,
                                     'document': key, 'section': number, 'kind': 'case',
                                     'meter_id': meter['id'], 'date': day})
-    ranked = sorted(matches, key=lambda row: (-row['score'], row['document'], row['section']))
-    return {'registered': registered, 'matches': ranked[:3]}
+    return {'registered': registered or bool(helps), 'matches': _ranked(matches + helps)}

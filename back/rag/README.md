@@ -42,6 +42,7 @@ result = kit.execute("get_station_status", {"station": "동부역", "line": None
 
 - `TOOL_SCHEMAS`: Responses API strict function schema. 모든 필드를 전달하고 선택 값은 `null`로 지정한다. 서버가 이름·필드·타입·날짜·범위를 다시 검증한다.
 - `resolve_station(query, line)`, `get_station_status(meter_ref, station, line, date)`, `get_station_history(meter_ref, station, line, start_date, end_date)`, `find_anomalies(meter_ref, station, line, start_date, end_date, severity)`, `search_manuals(query)`, `search_similar_cases(query)`, `get_billing(meter_ref, station, line, office, start_month, end_month)`.
+- `search_manuals`는 등록 문서와 함께 화면 도움말(`front/src/help.json`)도 검색한다. 도움말 출처는 제목이 `도움말: <주제> · <묶음>`이고 상세 링크가 없다. 등록 문서가 하나도 없어도 도움말이 맞으면 `registered`는 참이다.
 - `get_billing`은 청구월(`YYYY-MM`) 범위의 달별 청구 요금·청구 사용량 합계와 첫 달·끝 달의 차이·변화율을 준다(최대 36개월, `end_month=null`이면 범위의 마지막 청구월, `start_month=null`이면 끝 달 하나). 다른 도구와 달리 NCP가 아니라 서버 DB의 청구서를 읽고, 통계 화면과 같은 규칙으로 더한다(납부금액이 없으면 부과금액, 꺼 둔 계량기의 지난 청구서 포함). `office`는 권한으로 좁힌 계량기 안에서 사업소 이름으로 더 좁히는 값이며 권한을 넓히지 못한다.
 - 상태·이력·이상 조회의 `station`, `line`, `meter_ref`는 모두 `null`을 허용한다. 함께 지정하면 교집합으로 조회하며, 모두 `null`이면 현재 권한의 활성 계량기 전체를 조회한다. 이전 대화에서 선택한 역이 전체 조회 범위를 몰래 좁히지 않는다. `resolve_station`의 후보 표시는 최대 12개이며, 전체 자료 집계에는 이 제한을 적용하지 않는다.
 - `get_station_history`와 `find_anomalies`의 시작일·종료일은 `null`도 허용한다. 종료일이 `null`이면 선택 범위의 원격 최신 자료일, 시작일이 `null`이면 종료일 6일 전이다. 따라서 날짜를 모두 생략하면 최신 원격 자료일까지 7일을 조회한다. `get_station_status`의 `date=null`은 선택 범위의 최신 자료일 하루를 조회한다. 명시한 날짜는 유지하며 원격 기준일이 없으면 현재 시각이나 로컬 자료로 대체하지 않는다.
