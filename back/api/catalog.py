@@ -34,6 +34,16 @@ def number(value):
         return None
 
 
+def percent(part, whole):
+    """whole 대비 part의 비율(%), 소수 첫째 자리. 화면(자바스크립트 Math.round)과 같게 .5는 위로 올린다(파이썬 round는 짝수 쪽으로 간다)."""
+    return math.floor(part / whole * 1000 + .5) / 10 if whole and part is not None else None
+
+
+def signed_percent(value):
+    """화면·메일·챗봇이 함께 쓰는 비율 표기: +73.3%, -6.2%, 0.0%."""
+    return None if value is None else f"{'+' if value > 0 else ''}{value:.1f}%"
+
+
 def bill_usage_field(bill):
     """Detailed water usage may be unknown; only summary rows fall back to totals."""
     detailed = not bill.get('summary_only') and (

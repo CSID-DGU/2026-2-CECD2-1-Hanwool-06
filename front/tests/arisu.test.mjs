@@ -60,7 +60,7 @@ test("detail opens on the last verdict, keeps warnings, and shows Arisu status i
     const stats = current.match(/<dl class="dt-risk-stats">(.*?)<\/dl>/)[1];
     assert.deepEqual([...stats.matchAll(/<dt>(.*?)<\/dt>/g)].map((match) => match[1]), ["예측", "실제", "오차", "예측 대비"]);
     assert.doesNotMatch(current, /물샘이|수집중/);
-    assert.match(current, /<strong>-56%<\/strong><span>예측 대비<\/span>/);
+    assert.match(current, /<strong>-55\.6%<\/strong><span>예측 대비<\/span>/);
     // Arisu's own status gets its own card above the verdict, with the source time and when it was checked.
     // Its realtime figure appears only there, never in the daily usage history.
     const arisuCard = (markup) => {

@@ -386,12 +386,18 @@ class ChatToolsTest(unittest.TestCase):
         row = status['meters'][0]
         self.assertEqual((row['deviation_percent'], row['deviation_percent_magnitude'], row['deviation_direction']),
                          (-71.4, 71.4, '감소'))
+        # 화면과 같은 표기(부호, 소수 첫째 자리)를 함께 준다. 모델은 이것을 그대로 옮겨 쓴다.
+        self.assertEqual(row['deviation_percent_text'], '-71.4%')
+        data['risk']['000000001'] = [{'date': '2026-10-20', 'actual': 17, 'pred': 16, 'residual': 1, 'severity': '정상', 'err': False}]
+        up = ChatTools(['동부'], store=self.store).execute('get_station_status', {'line': None, 'station': '동부역', 'meter_ref': None, 'date': '2026-10-20'})['meters'][0]
+        self.assertEqual((up['deviation_percent'], up['deviation_percent_text']), (6.3, '+6.3%'))   # 6.25는 화면처럼 위로 올린다
         self.assertEqual(row['residual_ton_magnitude'], 17.504)
         evidence = self.tools.evidence[row['source_id']]
         self.assertEqual(evidence['deviation_percent_magnitude'], 71.4)
         # 분석되지 않은 관측과 청구 전용에는 변화량을 만들어 넣지 않는다.
         for unknown in status['meters'][1:]:
             self.assertIsNone(unknown['deviation_percent_magnitude'])
+            self.assertIsNone(unknown['deviation_percent_text'])
             self.assertIsNone(unknown['residual_ton_magnitude'])
             self.assertIsNone(unknown['deviation_direction'])
         data['risk']['000000001'] = []

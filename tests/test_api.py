@@ -279,11 +279,18 @@ class ApplicationTest(unittest.TestCase):
         self.assertEqual(labels('000000002').status_code, 404)
         manager.close()
 
-    def test_summary_percent_rounds_the_way_the_detail_screen_does(self):
-        # 역 상세(자바스크립트 Math.round)는 .5를 위로 올린다. 파이썬 round는 짝수 쪽으로 가서 업무 요약과 역 상세가 1%p 달라질 수 있었다.
+    def test_ratio_to_prediction_is_one_decimal_and_rounds_the_way_the_screens_do(self):
+        # 실증(38): 예측 대비 비율이 화면은 정수, 챗봇은 소수라 서로 달라 보였다. 화면·메일·챗봇 모두 부호를 붙여 소수 첫째 자리까지 쓴다(+73.3%).
+        # 화면(자바스크립트 Math.round)처럼 .5는 위로 올린다. 파이썬 round는 짝수 쪽으로 가서(6.25 → 6.2) 0.1%p 달라질 수 있다.
         meter = {'id': 'm', 'customer_number': '1', 'display_name': '가역1', 'office_name': '동부', 'purpose': ''}
-        pct = lambda residual: data_access.item_from_row(meter, {'date': '2026-08-31', 'pred': 8, 'residual': residual})['pct']
-        self.assertEqual((pct(1), pct(-1), pct(3)), (13, -12, 38))
+        pct = lambda residual: data_access.item_from_row(meter, {'date': '2026-08-31', 'pred': 16, 'residual': residual})['pct']
+        self.assertEqual((pct(1), pct(-1), pct(4), pct(0)), (6.3, -6.2, 25.0, 0.0))
+        self.assertEqual([catalog.signed_percent(value) for value in (73.3, -6.2, 25.0, 0.0, None)], ['+73.3%', '-6.2%', '+25.0%', '0.0%', None])
+
+    def test_alert_mail_states_the_ratio_the_way_the_screens_do(self):
+        self.assertIn('<th>예측 대비</th><td>+73.3%</td>', mailer.build_alert_html({'역명': '동부역 2호선', 'pct': 73.3}))
+        self.assertIn('<th>예측 대비</th><td>-12.5%</td>', mailer.build_alert_html({'pct': -12.5}))
+        self.assertIn('<th>예측 대비</th><td>미확인</td>', mailer.build_alert_html({}))
 
     def test_a_field_check_result_keeps_its_note_and_what_it_was_changed_from(self):
         # 실증(당산): 현장 확인 결과를 바꿀 때 까닭을 적을 비고란이 필요하다. 바꾸기 전 결과와 비고도 다시 볼 수 있어야 한다.
@@ -1130,7 +1137,7 @@ class ApplicationTest(unittest.TestCase):
             subject, body, to = send.call_args.args
             self.assertEqual(to, 'chief@example.com')
             self.assertEqual(subject, '[시험] [경고] 동부역 2호선 수도 사용량 확인 (2026-08-31)')
-            for text in ('상수도 이상징후 확인 요청', '예측 대비(%)', '담당자에게는 보내지 않았습니다'):
+            for text in ('상수도 이상징후 확인 요청', '<th>예측 대비</th>', '담당자에게는 보내지 않았습니다'):
                 self.assertIn(text, body)
             # 주의·경고가 아닌 날과 없는 계량기는 고를 수 없다
             catalog.data_sources.return_value[1]['000000001'].append({'date': '2026-08-30', 'actual': 10, 'pred': 10, 'residual': 0, 'z': 0, 'severity': '정상', 'dir': '', 'err': False})

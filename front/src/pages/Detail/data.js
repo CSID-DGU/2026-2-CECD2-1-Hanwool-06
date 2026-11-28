@@ -7,7 +7,9 @@ export function kdate(iso) {
 }
 export const won = (n) => Number.isFinite(n) ? Math.round(n).toLocaleString("ko-KR") : "—";
 export const ton = (n) => Number.isFinite(n) ? n.toLocaleString("ko-KR", { maximumFractionDigits: 1 }) : "—";
-export const signedPct = (pct, missing = "—") => pct == null ? missing : `${pct > 0 ? "+" : ""}${pct}%`;
+// 비율(%)은 어디서나 부호를 붙여 소수 첫째 자리까지 쓴다(+73.3%). 서버의 catalog.percent·signed_percent와 같은 규칙이다.
+export const pct1 = (part, whole) => Math.round((part / whole) * 1000) / 10;
+export const signedPct = (pct, missing = "—") => pct == null ? missing : `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`;
 export const SEVERITY_TONE = { 정상: "ok", 주의: "warn", 경고: "alert" };
 // 주의·경고 날에 사람이 남기는 확인 결과. 서버는 영문 값으로 저장한다.
 export const RISK_LABELS = { anomaly: "이상 발생", normal: "이상 없음", unknown: "알 수 없음" };
@@ -48,7 +50,7 @@ export const CONTRACT_NOTE = {
 
 // 자료 확인 행의 이유(없으면 null). 판정 행에는 reason이 없다.
 const noteOf = (r) => (r?.err ? { reason: r.reason || "", since: r.since, days: r.days, usual: r.usual, date: r.date, actual: r.actual } : null);
-const riskPct = (r) => r.pred > 0 ? Math.round((r.residual / r.pred) * 100) : null;
+const riskPct = (r) => r.pred > 0 ? pct1(r.residual, r.pred) : null;
 const riskDay = (r) => ({
   date: r.date, err: Boolean(r.err), severity: r.err ? "자료 확인" : r.severity,
   predicted: r.pred, actual: r.actual, error: r.residual, pct: r.err ? null : riskPct(r),

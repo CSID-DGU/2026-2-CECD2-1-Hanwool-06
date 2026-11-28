@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { won, signedPct, billGroundwater, billLabel, billNoticeNumber, billUsage, billWindow, CHART_COLORS } from "./data";
+import { won, signedPct, pct1, billGroundwater, billLabel, billNoticeNumber, billUsage, billWindow, CHART_COLORS } from "./data";
 import { EmptyNote, SectionTitle } from "./ui";
 import LineChart from "./LineChart";
 import { pdfUrl } from "../../api.js";
@@ -53,10 +53,10 @@ function BillContent({ station, line }) {
   const yoyValues = yoyYears.map((y) => { const found = y === bill.year ? bill : comparisonBills.find((b) => b.year === y && b.month === bill.month); return found ? usageOf(found) : null; });
   const cur = usageOf(bill);
   const prevYearVal = yoyValues[YOY_N - 2];
-  const dPrev = cur != null && prevYearVal ? Math.round(((cur - prevYearVal) / prevYearVal) * 100) : null;
+  const dPrev = cur != null && prevYearVal ? pct1(cur - prevYearVal, prevYearVal) : null;
   const histVals = yoyValues.slice(0, YOY_N - 1).filter((v) => v != null);
   const avgHist = histVals.length ? histVals.reduce((a, b) => a + b, 0) / histVals.length : null;
-  const dAvg = cur != null && avgHist ? Math.round(((cur - avgHist) / avgHist) * 100) : null;
+  const dAvg = cur != null && avgHist ? pct1(cur - avgHist, avgHist) : null;
 
   // 계절별 추이: 청구(납기) 월이 역마다 홀/짝으로 갈려서 실제 데이터에서 추출(하드코딩 X). 월별 전기간 평균
   const billMonths = [...new Set(comparisonBills.map((b) => b.month))].sort((a, b) => a - b);

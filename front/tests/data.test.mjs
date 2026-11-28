@@ -483,7 +483,11 @@ test("data polling sends the held version and an unchanged 204 leaves current da
     await getData();
     assert.deepEqual(paths, ["/api/data?version=a%26b", "/api/data"]);
   } finally { globalThis.fetch = originalFetch; }
-  assert.deepEqual([12, -3, 0, null].map((pct) => signedPct(pct, "–")), ["+12%", "-3%", "0%", "–"]);
+  // 실증(38): 비율은 어디서나 부호를 붙여 소수 첫째 자리까지 쓴다.
+  assert.deepEqual([12, -3, 0, null, 73.3].map((pct) => signedPct(pct, "–")), ["+12.0%", "-3.0%", "0.0%", "–", "+73.3%"]);
+  // 서버(업무 요약·메일·챗봇)와 같게 .5는 위로 올린다: 1/16 = 6.25% → 6.3%, -6.25% → -6.2%
+  const ratio = (residual) => buildRisk([{ date: "2026-06-01", pred: 16, actual: 16 + residual, residual, severity: "정상" }]).pct;
+  assert.deepEqual([ratio(1), ratio(-1), ratio(4)], [6.3, -6.2, 25]);
 });
 
 test("invalid server responses give staff a recovery action instead of API instructions", async () => {

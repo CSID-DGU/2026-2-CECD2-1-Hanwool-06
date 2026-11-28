@@ -1096,6 +1096,7 @@ def _run(client, message, conversation, deadline, progress=_no_progress):
         '질문에 나온 숫자라도 도구 결과에 없으면 답에 다시 쓰지 않는다. 도구에 없는 계산을 요청하면 도구가 준 값(예: 합계)을 알려 주고 '
         '"요청한 계산은 하지 않습니다"라고 덧붙인다. '
         '증감은 도구의 deviation_direction/change_direction과 *_magnitude 값을 함께 사용한다. '
+        '예측 대비 비율은 화면과 같게 도구의 deviation_percent_text(예: +73.3%, -6.2%)를 부호까지 그대로 옮겨 쓴다. '
         '감소를 "낮음"으로 풀어 쓸 때는 도구가 준 변화율 크기를 쓰고, 조회 일수는 period_days를 사용한다. '
         '자료 없음과 업무 범위 밖은 구별한다. 문서 검색이 비어 있으면 점검 지침을 만들지 않는다. '
         '심각도는 도구의 기존 LightGBM 판정을 그대로 전달하며 새 판정을 하지 않는다. 자료 확인은 이상 경보가 아니다. '

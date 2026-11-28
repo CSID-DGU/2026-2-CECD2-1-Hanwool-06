@@ -48,7 +48,7 @@ def build_alert_html(item, note=''):
     rows = ''.join(f'<tr><th>{safe(k)}</th><td>{safe(v)}</td></tr>' for k, v in [
         ('역명', item.get('역명')), ('사업소', item.get('영업사업소')), ('고객번호', item.get('고객번호')),
         ('기준일', item.get('날짜')), ('심각도', item.get('심각도')), ('실제 사용량(톤)', item.get('actual_ton')),
-        ('예측 사용량(톤)', item.get('predicted_ton')), ('예측 대비(%)', item.get('pct'))])
+        ('예측 사용량(톤)', item.get('predicted_ton')), ('예측 대비', catalog.signed_percent(item.get('pct')))])
     return f'<html><body><h2>상수도 이상징후 확인 요청</h2><table>{rows}</table><p>관제 화면에서 담당자가 보낸 알림입니다. 원인은 현장에서 확인해야 합니다.</p>{f"<p>{escape(note)}</p>" if note else ""}</body></html>'
 
 

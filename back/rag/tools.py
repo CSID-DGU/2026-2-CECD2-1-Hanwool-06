@@ -348,7 +348,7 @@ class ChatTools:
         model_valid = status in ('정상', '주의', '경고')
         pred = catalog.number(score.get('pred')) if model_valid else None
         residual = catalog.number(score.get('residual')) if model_valid else None
-        percent = round(residual / pred * 100, 1) if pred and residual is not None else None
+        percent = catalog.percent(residual, pred)
         # 자료 확인이 이어진 기간(예: 원격검침 값이 그대로인 첫날과 일수)은 위험도 파일이 계산해 둔 값을 그대로 쓴다.
         since, streak = score.get('since') if error else None, score.get('days') if error else None
         return {'date': day, 'severity': status, 'actual_ton': None if billing or error else actual,
@@ -356,6 +356,7 @@ class ChatTools:
                 'residual_ton_magnitude': abs(residual) if residual is not None else None,
                 'deviation_score': catalog.number(score.get('z')) if model_valid else None,
                 'deviation_percent': percent, 'deviation_percent_magnitude': abs(percent) if percent is not None else None,
+                'deviation_percent_text': catalog.signed_percent(percent),   # 화면과 같은 표기. 모델은 이것을 그대로 옮겨 쓴다
                 'deviation_direction': _direction(residual),
                 'ridership': None if billing else riders, 'likely_data_error': error,
                 'reason': self._clean(score.get('reason') or '') if error else '',

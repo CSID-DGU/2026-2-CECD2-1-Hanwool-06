@@ -46,6 +46,10 @@ test("answers group '- ' lines into lists and mark only verdicts and counted num
     assert.deepEqual(chatAnswerBlocks(text), [{ type: "paragraph", parts: [{ text }] }], text);
   }
   assert.deepEqual(chatAnswerBlocks("주의 11곳")[0].parts, [{ text: "주의", tone: "warn" }, { text: " " }, { text: "11곳", strong: true }]);
+  // 비율의 부호도 숫자와 함께 굵게 쓴다. 날짜와 범위의 줄표는 부호가 아니다.
+  assert.deepEqual(chatAnswerBlocks("예측 대비 +73.3%, 전주 대비 -6.2%")[0].parts,
+    [{ text: "예측 대비 " }, { text: "+73.3%", strong: true }, { text: ", 전주 대비 " }, { text: "-6.2%", strong: true }]);
+  assert.deepEqual(chatAnswerBlocks("2026-10-21 10-20%")[0].parts, [{ text: "2026-10-21 10-" }, { text: "20%", strong: true }]);
   assert.deepEqual(chatAnswerBlocks(""), []);
   assert.deepEqual(chatAnswerBlocks("<b>경고</b>")[0].parts.map((part) => part.text).join(""), "<b>경고</b>");
 });

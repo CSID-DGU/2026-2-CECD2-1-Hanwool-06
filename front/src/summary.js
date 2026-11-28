@@ -1,4 +1,4 @@
-import { arisuNow } from "./pages/Detail/data.js";
+import { arisuNow, signedPct } from "./pages/Detail/data.js";
 
 // 양평역5 → 양평역 5호선 (서버의 catalog.with_line과 같은 표기)
 export const withLine = (name = "") => name.replace(/^(.+역)(\d+)$/, "$1 $2호선");
@@ -19,7 +19,7 @@ export function mailResult(result = {}, advice = "몇 분 안에 오지 않으�
 export function testMailChoices(summary) {
   const items = (summary?.items || []).filter((item) => !item.likely_data_error && (item.심각도 === "주의" || item.심각도 === "경고"));
   return [...items.map((item) => ({ value: String(item.meter_id),
-    label: `${item.심각도} · ${withLine(item.역명)} (${summary.기준일}${item.pct == null ? "" : `, 예측 대비 ${item.pct > 0 ? "+" : ""}${item.pct}%`})` })),
+    label: `${item.심각도} · ${withLine(item.역명)} (${summary.기준일}${item.pct == null ? "" : `, 예측 대비 ${signedPct(item.pct)}`})` })),
   { value: "", label: "기본 시험 문구 (이상징후 내용 없이)" }];
 }
 

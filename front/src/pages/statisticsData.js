@@ -1,4 +1,4 @@
-import { chartRange, won } from "./Detail/data.js";
+import { chartRange, won, pct1 } from "./Detail/data.js";
 import { exportRange } from "../exportNames.js";
 
 // 기본 조회 기간: 그해 1월 1일부터 오늘(한국 시각)까지. lastCollected(마지막 수집일)가 오늘보다 앞이면 그날까지,
@@ -48,7 +48,7 @@ export function monthlyChanges(months, values, partial = new Set()) {
   const rate = (month, delta) => {
     const base = shift(month, delta), now = byMonth.get(month), before = byMonth.get(base);
     if (partial.has(month) || partial.has(base) || !Number.isFinite(now) || !Number.isFinite(before) || before === 0) return null;
-    return Math.round(((now - before) / before) * 1000) / 10;
+    return pct1(now - before, before);
   };
   return months.map((month, i) => ({ month, value: values[i], mom: rate(month, -1), yoy: rate(month, -12), partial: partial.has(month) }));
 }

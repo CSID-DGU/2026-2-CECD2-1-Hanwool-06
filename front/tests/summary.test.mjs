@@ -152,13 +152,13 @@ test("the test mail result tells a server admin where to look and what a missing
 // 시험 메일에서 고를 수 있는 것: 오늘(최신 분석일)의 주의·경고 하나, 또는 이상징후 내용이 없는 기본 시험 문구.
 test("the test mail offers today's caution and alert items first, then the plain test text", () => {
   const summary = { 기준일: "2026-11-16", items: [
-    { meter_id: "a", 역명: "면목역7", 심각도: "경고", pct: 217, likely_data_error: false },
+    { meter_id: "a", 역명: "면목역7", 심각도: "경고", pct: 217.4, likely_data_error: false },
     { meter_id: "b", 역명: "종로3가역1", 심각도: "주의", pct: -40, likely_data_error: false },
     { meter_id: "c", 역명: "사가정역7", 심각도: "자료 확인", pct: null, likely_data_error: true },   // 자료 확인은 알림을 보낼 수 없다
   ] };
   assert.deepEqual(testMailChoices(summary), [
-    { value: "a", label: "경고 · 면목역 7호선 (2026-11-16, 예측 대비 +217%)" },
-    { value: "b", label: "주의 · 종로3가역 1호선 (2026-11-16, 예측 대비 -40%)" },
+    { value: "a", label: "경고 · 면목역 7호선 (2026-11-16, 예측 대비 +217.4%)" },
+    { value: "b", label: "주의 · 종로3가역 1호선 (2026-11-16, 예측 대비 -40.0%)" },
     { value: "", label: "기본 시험 문구 (이상징후 내용 없이)" },
   ]);
   assert.deepEqual(testMailChoices(null), [{ value: "", label: "기본 시험 문구 (이상징후 내용 없이)" }]);
