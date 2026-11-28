@@ -649,6 +649,57 @@ class ChatAgentTest(unittest.TestCase):
         self.assertIn('고객번호로 지정한 동부역 화장실 계량기만 조회했습니다', result['answer'])
         self.assertEqual(context['pin'], 'secret-meter')
 
+    def pinned_context(self):
+        self.kit.pin = Mock(return_value=dict(self.PIN))   # 지정한 계량기는 2호선이다
+        self.conversation['context'].pop('station', None)
+        self.conversation['context'].update(stations=['동부역'], line=None, pin='secret-meter', pin_line='2')
+
+    def test_a_followup_keeps_the_pinned_meter_even_when_the_classifier_adds_its_line(self):
+        # 실제 모델로 확인한 문제: 답에 "5호선 계량기"가 나오자 다음 질문("11월 9일은?")의 분류에 호선이 붙었고,
+        # 호선이 달라졌다고 문맥을 새로 시작하는 바람에 고객번호로 지정한 계량기가 풀렸다.
+        self.pinned_context()
+        self.responses = [response(route(line='2')), response(output=[tool(arguments={'station': '동부역', 'line': '2', 'date': '2026-08-31'})]), response(answer())]
+        result, context = chat_agent._run(self.client, '그날 판정은?', self.conversation, time.monotonic() + 55)
+        self.kit.pin.assert_called_once_with('secret-meter')
+        self.assertEqual(self.kit.execute.call_args.args[1], {'meter_ref': 'm1', 'station': '동부역', 'line': None, 'date': '2026-08-31'})
+        self.assertIn('고객번호로 지정한 동부역 화장실 계량기만 조회했습니다', result['answer'])
+        self.assertEqual((context['pin'], context['pin_line']), ('secret-meter', '2'))
+        # 다른 호선을 물으면 지정을 푼다
+        self.kit.pin.reset_mock()
+        self.responses = [response(route(line='5')), response(output=[tool(arguments={'station': '동부역', 'line': '5', 'date': '2026-08-31'})]), response(answer())]
+        result, context = chat_agent._run(self.client, '5호선은?', self.conversation, time.monotonic() + 55)
+        self.kit.pin.assert_not_called()
+        self.assertEqual((self.kit.execute.call_args.args[1]['meter_ref'], self.kit.execute.call_args.args[1]['line']), (None, '5'))
+        self.assertNotIn('pin', context)
+        self.assertNotIn('pin_line', context)
+
+    def test_naming_the_station_again_returns_to_the_whole_station_unless_a_line_is_spelled_out(self):
+        # 계량기 안내가 "역 전체를 보려면 역 이름으로 다시 질문"하라고 했으니, 분류가 앞 대화의 호선을 끌고 와도 역 전체를 본다.
+        self.pinned_context()
+        self.responses = [response(route(line='2')), response(output=[tool()]), response(answer())]
+        chat_agent._run(self.client, '동부역 현황은?', self.conversation, time.monotonic() + 55)
+        self.kit.pin.assert_not_called()
+        self.assertEqual(self.kit.execute.call_args.args[1], {'meter_ref': None, 'line': None, 'station': '동부역', 'date': '2026-08-31'})
+        # 호선을 직접 적으면 그 호선을 본다
+        self.pinned_context()
+        self.responses = [response(route(line='2')), response(output=[tool(arguments={'station': '동부역', 'line': '2', 'date': '2026-08-31'})]), response(answer())]
+        chat_agent._run(self.client, '동부역 2호선 현황은?', self.conversation, time.monotonic() + 55)
+        self.assertEqual((self.kit.execute.call_args.args[1]['meter_ref'], self.kit.execute.call_args.args[1]['line']), (None, '2'))
+
+    def test_a_usage_question_without_a_station_may_be_answered_from_that_days_history(self):
+        # 실제 모델로 확인한 문제: "어제 사용량"(역 지정 없음)에 그날의 이력 집계로 맞게 답했지만 상태 조회가 아니라는 이유로 버려지고
+        # "역 이름과 조회 날짜를 알려 주세요"가 나갔다.
+        self.kit.sources[0]['kind'] = 'query'
+        self.kit.evidence['s1'] = {'start_date': '2026-08-31', 'end_date': '2026-08-31', 'period_days': 1, 'total_ton': 202.0, 'station_count': 3,
+                                  'coverage': {'requested_start_date': '2026-08-31', 'requested_end_date': '2026-08-31',
+                                               'expected_meter_days': 4, 'analyzed_meter_days': 4, 'stored_last_date': '2026-08-31'}}
+        self.kit.execute = Mock(return_value={'summary': self.kit.evidence['s1'] | {'source_id': 's1'}})
+        text = '2026-08-31 전체 사용량은 202.0톤입니다.'
+        self.responses = [response(route(station=None)), response(output=[tool('get_station_history', {'start_date': '2026-08-31', 'end_date': '2026-08-31'})]),
+                          response(answer(answer=text))]
+        self.conversation['context'] = {}
+        self.assertEqual(self.run_agent('어제 사용량')['answer'], text)
+
     def test_the_meter_note_appears_only_when_a_lookup_was_narrowed_to_that_meter(self):
         # 점검 문서만 찾은 답에 "그 계량기만 조회했습니다"를 붙이면 사실이 아니다.
         self.kit.pin = Mock(return_value=dict(self.PIN))
