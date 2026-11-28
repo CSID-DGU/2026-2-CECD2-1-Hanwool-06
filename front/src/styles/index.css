@@ -184,6 +184,28 @@ button.line-badge[aria-pressed="false"] { background: var(--paper); box-shadow: 
 .report-dialog .management-tabs button { font-size: 14px; }
 .report-dialog .ag-body > .form-error, .report-dialog .ag-body > .form-message { margin: 0 0 12px; }
 .report-table .text-button { text-align: left; }
+/* 도움말: 왼쪽에 주제, 오른쪽에 내용. 좁은 화면에서는 주제가 위로 올라간다 */
+.help-dialog { max-width: 880px; }
+.help-body { display: grid; grid-template-columns: 200px minmax(0, 1fr); height: min(62vh, 580px); }
+.help-topics { display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; overflow-y: auto; border-right: 1px solid var(--rule-soft); background: var(--ground); }
+.help-topics button { padding: 8px 10px; border: 0; border-radius: var(--radius); background: none; color: var(--sub); font-size: 13px; text-align: left; }
+.help-topics button:hover { background: var(--paper); color: var(--ink); }
+.help-topics button[aria-current="true"] { background: var(--paper); box-shadow: inset 2px 0 0 var(--brand); color: var(--brand); font-weight: 600; }
+.help-topic { padding: 16px 24px 24px; overflow-y: auto; font-size: 14px; line-height: 1.7; }
+.help-topic h3 { margin: 0; font-size: 18px; }
+.help-topic h4 { margin: 20px 0 6px; font-size: 14px; }
+.help-topic ul, .help-topic ol { margin: 0; padding-left: 20px; }
+.help-topic li { margin: 4px 0; }
+.help-topic dl { margin: 0; }
+.help-topic dl > div { padding: 7px 0; border-bottom: 1px solid var(--rule-soft); }
+.help-topic dt { font-weight: 600; }
+.help-topic dd { margin: 2px 0 0; color: var(--sub); }
+.help-dialog > .dialog-actions { align-items: center; justify-content: space-between; }
+.help-dialog > .dialog-actions .form-hint { margin: 0; }
+@media (max-width: 640px) {
+  .help-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .help-topics { flex-flow: row wrap; max-height: 116px; border-right: 0; border-bottom: 1px solid var(--rule-soft); }
+}
 .report-status { display: inline-block; padding: 1px 8px; border-radius: var(--radius); font-size: 12px; font-weight: 600; white-space: nowrap; vertical-align: 1px; }
 .report-status.is-waiting { background: var(--warn-bg); color: var(--warn); }
 .report-status.is-new { background: var(--alert-bg); color: var(--alert); }

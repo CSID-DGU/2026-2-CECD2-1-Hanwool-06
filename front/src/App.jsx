@@ -6,6 +6,7 @@ import StatisticsPage from "./pages/StatisticsPage.jsx";
 import SummaryPopup from "./components/SummaryPopup.jsx";
 import AgentChat from "./components/AgentChat.jsx";
 import ReportPanel, { useReports } from "./components/ReportPanel.jsx";
+import HelpDialog from "./components/HelpDialog.jsx";
 import { useCollection } from "./components/CollectionPanel.jsx";
 import { LoginPage, PasswordPage } from "./components/AuthPanels.jsx";
 import AppHeader from "./pages/Dashboard/components/AppHeader.jsx";
@@ -44,6 +45,7 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const refresh = () => setRefreshKey((v) => v + 1);
   const collection = useCollection(session && !session.must_change_password ? session.id : null, refresh);
   const reports = useReports(session && !session.must_change_password && !isStatic ? session : null);
@@ -67,7 +69,7 @@ export default function App() {
     }
   }
   useEffect(() => {
-    const expired = () => { setSession(null); setData(null); setCsrfToken(); setSummaryOpen(false); setReportOpen(false); };
+    const expired = () => { setSession(null); setData(null); setCsrfToken(); setSummaryOpen(false); setReportOpen(false); setHelpOpen(false); };
     const change = () => setHash(window.location.hash);
     window.addEventListener("session-expired", expired);
     window.addEventListener("hashchange", change);
@@ -96,7 +98,7 @@ export default function App() {
   }, [session, refreshKey]);
 
   async function signOut() {
-    try { await logout(); setSession(null); setData(null); setCsrfToken(); setSummaryOpen(false); setReportOpen(false); }
+    try { await logout(); setSession(null); setData(null); setCsrfToken(); setSummaryOpen(false); setReportOpen(false); setHelpOpen(false); }
     catch (e) { setError(e.message); }
   }
   if (session === undefined) return <main className="auth-page"><p role="status">확인 중…</p></main>;
@@ -105,7 +107,7 @@ export default function App() {
   return <>
     <a className="skip-link" href="#main-content" onClick={(e) => { e.preventDefault(); document.getElementById("main-content")?.focus(); }}>본문으로 이동</a>
     <AppHeader logo={logo} user={session} hash={hash} reportPending={reports.pending} onReport={() => setReportOpen(true)}
-      onLogout={isStatic ? undefined : signOut} onSummary={isStatic ? undefined : () => setSummaryOpen(true)} />
+      onLogout={isStatic ? undefined : signOut} onSummary={isStatic ? undefined : () => setSummaryOpen(true)} onHelp={() => setHelpOpen(true)} />
     {error && <div className="app-error" role="alert">{error} <button onClick={refresh}>다시 시도</button></div>}
     <div id="main-content" tabIndex={-1}>
       {session.must_change_password || hash.startsWith("#/account") ? <PasswordPage user={session} onChanged={() => establish()} />
@@ -120,5 +122,6 @@ export default function App() {
     {/* key가 AgentChat과 겹치면 React가 둘을 섞어 대화창이 깨진다. */}
     {!session.must_change_password && <SummaryPopup key={`summary-${session.id}`} open={summaryOpen} date={data?.status?.reference_date} arisu={data?.arisu} stations={data?.stations} onClose={() => setSummaryOpen(false)} />}
     {reportOpen && !session.must_change_password && <ReportPanel user={session} reports={reports} onClose={() => setReportOpen(false)} />}
+    {helpOpen && <HelpDialog user={session} hash={hash} onClose={() => setHelpOpen(false)} />}
   </>;
 }
