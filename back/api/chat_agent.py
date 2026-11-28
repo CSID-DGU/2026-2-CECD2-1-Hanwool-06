@@ -230,6 +230,25 @@ def conversation(user_id, conversation_id):
         {'role': 'user', 'content': row['question']}, {'role': 'assistant', 'content': row['answer'], 'sources': json.loads(row['sources'])})]}
 
 
+def delete_conversations(user_id, conversation_id=None):
+    """내 지난 대화를 바로 지운다(conversation_id가 없으면 전부). 30일 보관을 기다리지 않는다.
+    화면에 보였던 기록(chat_turns)과 모델에 다시 보내던 문맥(chat_conversations)을 함께 지우고, 지운 대화 수를 돌려준다.
+    답을 쓰는 중인 대화가 있으면 지우지 않는다(끝난 답이 지운 대화에 다시 쌓이지 않게). 남의 대화나 없는 대화는 0건이다."""
+    one, turn = (' AND id=?', ' AND conversation_id=?') if conversation_id else ('', '')
+    params = (user_id, conversation_id) if conversation_id else (user_id,)
+    with db.connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if c.execute('SELECT 1 FROM chat_conversations WHERE user_id=?' + one + ' AND lease_until>?', (*params, time.time())).fetchone():
+            raise HTTPException(409, '답변을 작성 중인 대화는 지울 수 없습니다. 답이 끝난 뒤 다시 시도하세요.')
+        found = {r[0] for r in c.execute('SELECT id FROM chat_conversations WHERE user_id=?' + one, params)}
+        found |= {r[0] for r in c.execute('SELECT conversation_id FROM chat_turns WHERE user_id=?' + turn, params)}
+        c.execute('DELETE FROM chat_turns WHERE user_id=?' + turn, params)
+        c.execute('DELETE FROM chat_conversations WHERE user_id=?' + one, params)
+        if found:   # 누가 언제 지웠는지만 남긴다
+            db.audit(c, user_id, 'chat_delete', conversation_id or 'all', {'conversations': len(found)})
+    return len(found)
+
+
 def _release(conversation):
     with db.connect() as c:
         c.execute('UPDATE chat_conversations SET lease_token=NULL,lease_until=0 WHERE id=? AND lease_token=?',

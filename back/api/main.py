@@ -600,6 +600,19 @@ def chat_conversation(conversation_id: str, user=Depends(auth.current_user)):
     return chat_agent.conversation(user['id'], conversation_id)
 
 
+# 지난 대화는 30일 뒤에 지워지지만, 기다리지 않고 바로 지울 수 있다(전부, 또는 하나).
+@app.delete('/api/chat/conversations')
+def delete_chat_conversations(user=Depends(auth.current_user)):
+    return {'deleted': chat_agent.delete_conversations(user['id'])}
+
+
+@app.delete('/api/chat/conversations/{conversation_id}')
+def delete_chat_conversation(conversation_id: str, user=Depends(auth.current_user)):
+    if not re.fullmatch(r'[a-f0-9]{32}', conversation_id):
+        raise HTTPException(404, '대화를 찾을 수 없습니다.')
+    return {'deleted': chat_agent.delete_conversations(user['id'], conversation_id)}
+
+
 def chat_message(body: Chat):
     if not body.message.strip() or any(ord(char) < 32 and char not in '\n\r\t' for char in body.message):
         raise HTTPException(422, '질문은 공백을 제외한 1~2000자로 입력하세요.')

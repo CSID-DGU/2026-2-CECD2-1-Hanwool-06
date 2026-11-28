@@ -56,6 +56,11 @@ test("help states the current rules of the screens, not the old ones", () => {
   assert.match(all, /상위 3%/);               // 실증(태릉): 정상 범위와 판정 기준을 물었다
   assert.match(all, /사용법이나 판정 기준도 물샘이/);   // 물샘이가 이 도움말로 사용법 질문에 답한다
   assert.match(all, /인근 사업소\(조회 전용\)/);        // 인근 사업소의 역은 조회만 한다(back/api/neighbors.py)
+  assert.match(all, /3개월·6개월·12개월·전체 기간/);    // 기간 바로가기
+  assert.match(all, /선택한 N개 합계/);                 // 합계 줄은 고른 행만 더한다
+  assert.match(all, /모두 삭제/);                       // 지난 대화는 30일을 기다리지 않고 바로 지울 수 있다
+  assert.match(all, /최근 5년 동월 요금/);              // 청구서의 비교 그래프
+  assert.doesNotMatch(all, /최근 13개월|보이는 행 전체의 합계|청구월별 평균|바꾼 까닭/);   // 바뀌기 전의 문장
   assert.doesNotMatch(all, /로그아웃하면 화면의 대화가 지워집니다\./);   // 설명서의 옛 문장
 });
 

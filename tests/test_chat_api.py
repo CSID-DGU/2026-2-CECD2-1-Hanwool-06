@@ -284,6 +284,50 @@ class ChatApiTest(unittest.TestCase):
         self.assertEqual(self.client.get('/api/chat/conversations').json()['conversations'], [])
         self.assertEqual(self.client.get(f'/api/chat/conversations/{first}').status_code, 404)
 
+    def test_past_conversations_can_be_deleted_at_once_one_by_one_or_all(self):
+        # 지난 대화는 30일 뒤에 지워지지만, 기다리지 않고 바로 지울 수 있어야 한다. 화면의 기록과 모델에 다시 보내던 문맥을 함께 지운다.
+        first = self.post('동부역 현황').json()['conversation_id']
+        second = self.post('동부역 어제 사용량').json()['conversation_id']
+        third = self.post('동부역 이번 주').json()['conversation_id']
+        other = TestClient(main.app, base_url='http://localhost')
+        other.cookies.set(auth.COOKIE, 'session-2')
+        other.headers['X-CSRF-Token'] = 'csrf-2'
+        theirs = other.post('/api/chat', json={'message': '동부역 현황', 'conversation_id': None}).json()['conversation_id']
+        listed = lambda client: [item['id'] for item in client.get('/api/chat/conversations').json()['conversations']]
+        # 하나만 지운다
+        deleted = self.client.delete(f'/api/chat/conversations/{first}')
+        self.assertEqual((deleted.status_code, deleted.json()), (200, {'deleted': 1}))
+        self.assertEqual(listed(self.client), [third, second])
+        self.assertEqual(self.client.get(f'/api/chat/conversations/{first}').status_code, 404)
+        self.assertEqual(self.post('전날은?', first).status_code, 404)   # 지운 대화는 이어지지 않는다
+        with db.connect() as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM chat_conversations WHERE id=?', (first,)).fetchone()[0], 0)
+            self.assertEqual(c.execute('SELECT count(*) FROM chat_turns WHERE conversation_id=?', (first,)).fetchone()[0], 0)
+        # 남의 대화는 지워지지 않고, 이미 지운 대화를 또 지워도 오류가 아니다
+        self.assertEqual(self.client.delete(f'/api/chat/conversations/{theirs}').json(), {'deleted': 0})
+        self.assertEqual(self.client.delete(f'/api/chat/conversations/{first}').json(), {'deleted': 0})
+        self.assertEqual(listed(other), [theirs])
+        self.assertEqual(self.client.delete('/api/chat/conversations/not-an-id').status_code, 404)
+        self.assertEqual(self.client.delete(f'/api/chat/conversations/{second}', headers={'X-CSRF-Token': 'wrong'}).status_code, 403)
+        # 답을 쓰는 중인 대화는 지우지 않는다(끝난 답이 지운 대화에 다시 쌓이지 않게)
+        writing = chat_agent._acquire(1, second)
+        self.assertEqual(self.client.delete(f'/api/chat/conversations/{second}').status_code, 409)
+        self.assertEqual(self.client.delete('/api/chat/conversations').status_code, 409)
+        self.assertEqual(listed(self.client), [third, second])
+        chat_agent._release(writing)
+        # 모두 지운다: 내 대화만
+        self.assertEqual(self.client.delete('/api/chat/conversations').json(), {'deleted': 2})
+        self.assertEqual(listed(self.client), [])
+        self.assertEqual(listed(other), [theirs])
+        with db.connect() as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM chat_conversations WHERE user_id=1').fetchone()[0], 0)
+            self.assertEqual(c.execute('SELECT count(*) FROM chat_turns WHERE user_id=1').fetchone()[0], 0)
+            # 누가 언제 지웠는지만 남는다(대화 내용은 남지 않는다)
+            self.assertEqual([(r['target'], json.loads(r['details'])) for r in c.execute(
+                "SELECT target,details FROM audit_log WHERE actor_id=1 AND action='chat_delete' ORDER BY id")],
+                [(first, {'conversations': 1}), ('all', {'conversations': 2})])
+        other.close()
+
     def test_api_billing_question_about_an_office_compares_two_months_from_the_bills_in_the_database(self):
         # 실증(태릉)의 실제 질문. 청구서는 NCP 스냅샷이 아니라 통계 화면이 읽는 서버 DB에서 읽는다.
         self.run_patch.stop()

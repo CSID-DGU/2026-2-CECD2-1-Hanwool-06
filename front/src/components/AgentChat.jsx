@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
-import { getChatConversation, getChatConversations, getChatStatus, streamChat } from "../api.js";
+import { deleteChatConversations, getChatConversation, getChatConversations, getChatStatus, streamChat } from "../api.js";
 import { chatAnswerBlocks, chatDraftReducer, chatHistoryMessages, chatSourceHref, chatStageText, chatWebHref } from "../chat.js";
 import { collectionTime } from "../collection.js";
 import mulsaemi from "../assets/mulsaemi/mulsaemi.webp";
@@ -118,6 +118,18 @@ export default function AgentChat() {
       input.current?.focus();
     } catch (cause) { setHistory({ error: cause.message || "대화를 열지 못했습니다." }); }
   }
+  // 지난 대화를 바로 지운다(item이 없으면 전부). 30일 보관을 기다리지 않는다. 지금 열어 둔 대화를 지웠으면 새 대화로 돌아간다.
+  async function removeHistory(item) {
+    if (!window.confirm(item ? `"${item.title}" 대화를 지울까요? 지운 대화는 되돌릴 수 없습니다.` : "지난 대화를 모두 지울까요? 지운 대화는 되돌릴 수 없습니다.")) return;
+    const items = history?.items || [];
+    setHistory({ loading: true });
+    try {
+      await deleteChatConversations(item?.id);
+      if (!item || item.id === conversationId) { setMessages([]); setConversationId(null); setPendingQuestion(""); setError(""); }
+      const result = await getChatConversations();
+      setHistory({ items: Array.isArray(result?.conversations) ? result.conversations : [] });
+    } catch (cause) { setHistory({ items, error: cause.message || "대화를 지우지 못했습니다." }); }
+  }
   async function submit(event, retry = false, preset = null) {
     event?.preventDefault();
     const question = (preset ?? (retry ? pendingQuestion : draft)).trim();
@@ -172,10 +184,13 @@ export default function AgentChat() {
           {history.loading && <p className="chat-loading" role="status"><span aria-hidden="true" />불러오는 중…</p>}
           {history.error && <p role="alert">{history.error}</p>}
           {history.items && (history.items.length
-            ? <div className="chat-examples">{history.items.map((item) => <button key={item.id} type="button" onClick={() => reopen(item.id)}>
-              <strong>{item.title}</strong><small>{collectionTime(item.updated_at)} · 질문 {item.turns}개</small></button>)}</div>
+            ? <div className="chat-examples">{history.items.map((item) => <div key={item.id} className="chat-history-item">
+              <button type="button" onClick={() => reopen(item.id)}><strong>{item.title}</strong><small>{collectionTime(item.updated_at)} · 질문 {item.turns}개</small></button>
+              <button type="button" className="chat-history-delete" onClick={() => removeHistory(item)} aria-label={`${item.title} 대화 삭제`}>삭제</button>
+            </div>)}</div>
             : <p>남아 있는 지난 대화가 없습니다.</p>)}
-          <p className="chat-welcome-note">마지막으로 쓴 날부터 30일 동안 보관합니다. 담당 사업소가 바뀌면 그 전의 대화는 보이지 않습니다.</p>
+          <p className="chat-welcome-note">마지막으로 쓴 날부터 30일 동안 보관합니다. 삭제를 누르면 바로 지워지고 되돌릴 수 없습니다. 담당 사업소가 바뀌면 그 전의 대화는 보이지 않습니다.</p>
+          {history.items?.length > 0 && <button type="button" className="text-button chat-history-clear" onClick={() => removeHistory()}>모두 삭제</button>}
           <button type="button" className="text-button" onClick={() => setHistory(null)}>대화로 돌아가기</button>
         </div>}
         {!history && !messages.length && !pendingQuestion && <div className="chat-welcome">
