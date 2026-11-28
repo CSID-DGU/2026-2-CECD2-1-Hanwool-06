@@ -41,7 +41,7 @@ test("the summary lists meters whose Arisu card shows a leak warning or a meter 
 
 // ---- 실증에서 나온 작은 화면 보완 ----
 import { noVerdictText } from "../src/pages/Detail/data.js";
-import { billedMonthRange, officeLines, periodPreset } from "../src/pages/statisticsData.js";
+import { billedMonthRange, officeLines, PERIOD_PRESETS, periodPreset } from "../src/pages/statisticsData.js";
 
 // 광화문: 자료 없는 날짜를 누를 수 없어 자료 없음·분석 대기 안내를 볼 수 없었다. 세 상태를 문구로 가른다.
 test("a day without a verdict says whether usage is missing, collected but unjudged, or not judged yet", () => {
@@ -61,11 +61,15 @@ test("line choices follow the meters of the chosen office", () => {
   assert.deepEqual(officeLines(meters, ""), ["1", "3", "7"]);
 });
 
-// 화곡: 조회기간을 최근 달부터 고르고 싶다.
-test("period shortcuts start at the first day of a recent month", () => {
-  assert.deepEqual(periodPreset(1, "2026-11-28"), { start: "2026-11-01", end: "2026-11-28" });
+// 화곡: 조회기간을 최근 달부터 고르고 싶다. 바로가기는 3·6·12개월과 전체 기간 네 가지다.
+test("period shortcuts cover the last 3, 6 or 12 months from the first day of a month, or the whole period", () => {
+  assert.deepEqual(PERIOD_PRESETS.map(([, label]) => label), ["3개월", "6개월", "12개월", "전체 기간"]);
   assert.deepEqual(periodPreset(3, "2026-01-15"), { start: "2025-11-01", end: "2026-01-15" });
-  assert.deepEqual(periodPreset("year", "2026-11-28"), { start: "2026-01-01", end: "2026-11-28" });
+  assert.deepEqual(periodPreset(6, "2026-11-28"), { start: "2026-06-01", end: "2026-11-28" });
+  assert.deepEqual(periodPreset(12, "2026-11-28"), { start: "2025-12-01", end: "2026-11-28" });
+  // 전체 기간은 자료가 있는 첫날부터. 첫날을 모르면 아주 이른 날부터 조회한다.
+  assert.deepEqual(periodPreset("all", "2026-11-28", "2024-03-05"), { start: "2024-03-05", end: "2026-11-28" });
+  assert.deepEqual(periodPreset("all", "2026-11-28"), { start: "2000-01-01", end: "2026-11-28" });
 });
 
 // 태릉: 통계의 요금 합계가 어느 청구월의 것인지 화면에 없다.
@@ -97,10 +101,12 @@ test("statistics offer the stations of the chosen office and line, and a chosen 
 
 // 성산: 외부망에서는 Excel 없이 화면에서 고른 값의 합계를 봐야 한다(통계의 월별 내역, 전체 현황의 계량기 목록).
 import { pickedSum } from "../src/pages/statisticsData.js";
-test("a table sums the picked rows, or every shown row when none is picked", () => {
+test("a table sums only the picked rows", () => {
   const rows = [{ id: "a", usage: 3 }, { id: "b", usage: 4.5 }, { id: "c", usage: null }];
   const key = (row) => row.id;
-  assert.deepEqual(pickedSum(rows, new Set(), key, ["usage"]), { chosen: [], totals: { usage: 7.5 } });
+  // 고르지 않으면 더할 것이 없다. 합계 줄은 "선택한 0개 합계"로 시작해 고르는 대로 바뀐다.
+  assert.deepEqual(pickedSum(rows, new Set(), key, ["usage"]), { chosen: [], totals: { usage: null } });
+  assert.deepEqual(pickedSum(rows, new Set(["a", "b", "c"]), key, ["usage"]).totals, { usage: 7.5 });
   // 지금 보이지 않는 행(다른 조건에서 고른 것)은 더하지 않는다
   assert.deepEqual(pickedSum(rows, new Set(["b", "zzz"]), key, ["usage"]), { chosen: [rows[1]], totals: { usage: 4.5 } });
   assert.deepEqual(pickedSum(rows, new Set(["c"]), key, ["usage"]).totals, { usage: null });
@@ -157,9 +163,10 @@ test("the meter list has a checkbox per row and a sum row for usage or paid amou
     const daily = await render("/src/pages/Dashboard/components/StationTable.jsx", { stations });
     assert.equal(daily.match(/type="checkbox"/g).length, 3);   // 모두 선택 + 행마다 하나
     assert.match(daily, /aria-label="가역 가역1 선택"/);
-    assert.match(daily, /<tfoot>.*보이는 2개 합계.*<td class="num">7\.5 톤<\/td>.*<\/tfoot>/s);
+    assert.match(daily, /<tfoot>.*선택한 0개 합계.*<td class="num">—<\/td>.*<\/tfoot>/s);   // 고르기 전: 0개, 값은 빈칸
+    assert.doesNotMatch(daily, /보이는 \d+개 합계|고른 행만 더합니다/);
     const billing = await render("/src/pages/Dashboard/components/StationTable.jsx", { stations, billingOnly: true });
-    assert.match(billing, /<tfoot>.*보이는 2개 합계.*<td class="num">3,500 원<\/td>.*<\/tfoot>/s);
+    assert.match(billing, /<tfoot>.*선택한 0개 합계.*<td class="num">—<\/td>.*<\/tfoot>/s);
     const empty = await render("/src/pages/Dashboard/components/StationTable.jsx", { stations: [] });
     assert.doesNotMatch(empty, /<tfoot>/);
   });
@@ -187,7 +194,7 @@ test("calendar days without a verdict can be opened up to today, the unplaced-st
   });
 });
 
-import { monthlyChanges, partialMonths, sumFields } from "../src/pages/statisticsData.js";
+import { comparisonPeriod, monthlyChanges, partialMonths, sumFields } from "../src/pages/statisticsData.js";
 
 // 광화문: 통계에서 월별 사용량·요금의 전월·전년 동기 대비 증감률을 보고 싶다.
 test("monthly changes compare with the previous month and the same month a year before, and stay blank without a usable base", () => {
@@ -196,6 +203,17 @@ test("monthly changes compare with the previous month and the same month a year 
     [["2025-11", null, null], ["2026-09", null, null], ["2026-10", null, null], ["2026-11", 140, 20]]);   // 10월의 전월(9월)은 0이라 비율이 없다
   assert.equal(monthlyChanges(["2026-01", "2026-02"], [null, 10])[1].mom, null);
   assert.equal(monthlyChanges(["2025-12", "2026-01"], [3, 2])[1].mom, -33.3);   // 해를 넘는 전월
+});
+
+// 12개월만 조회해도 전년 같은 달과 비교한다: 조회 기간 앞의 값(earlier)을 기준으로 쓰고, 전년 같은 달의 값(yoyBase)도 함께 준다.
+test("monthly changes use months before the queried period as a base and report last year's value", () => {
+  const earlier = new Map([["2025-10", 80], ["2025-11", 100], ["2026-09", 40]]);
+  const changes = monthlyChanges(["2026-10", "2026-11"], [50, 120], new Set(), earlier);
+  assert.deepEqual(changes.map((c) => [c.mom, c.yoy, c.yoyBase]), [[25, -37.5, 80], [140, 20, 100]]);
+  assert.deepEqual(monthlyChanges(["2026-10"], [50]).map((c) => [c.yoy, c.yoyBase]), [[null, null]]);   // 전년 값이 없으면 비운다
+  // 비교용 자료의 기간: 조회 시작 달의 1년 전 1일부터 조회 시작 전날까지
+  assert.deepEqual(comparisonPeriod("2026-01-01"), { start: "2025-01-01", end: "2025-12-31" });
+  assert.deepEqual(comparisonPeriod("2026-03-15"), { start: "2025-03-01", end: "2026-03-14" });
 });
 
 // 성산: 외부망에서는 Excel을 쓸 수 없어 고른 값의 합계를 화면에서 봐야 한다.

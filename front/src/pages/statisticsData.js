@@ -46,30 +46,43 @@ export const STAT_GROUPS = [["line", "사업소·호선"], ["station", "역"], [
 // 월별 내역 한 행의 열쇠. 묶는 단위에 따라 역·계량기까지 가른다.
 export const statRowKey = (r) => [r.month, r.office_id, r.line, r.station_id, r.meter_id].map((part) => part ?? "").join("|");
 
-// 기간 바로가기: 끝날이 든 달의 1일부터(months=1), 그 달을 포함한 최근 N개월의 1일부터, 그해 1월 1일부터("year").
+// 기간 바로가기: 끝날이 든 달을 포함한 최근 N개월의 1일부터 끝날까지. "all"은 자료가 있는 첫날(first)부터이고, 첫날을 모르면 아주 이른 날부터다.
 // 실증(화곡): 조회기간을 가장 오래된 날이 아니라 최근 달부터 고르고 싶다.
-export function periodPreset(months, end) {
+export function periodPreset(months, end, first = null) {
+  if (months === "all") return { start: first || "2000-01-01", end };
   const [year, month] = end.split("-").map(Number);
-  const first = months === "year" ? new Date(Date.UTC(year, 0, 1)) : new Date(Date.UTC(year, month - months, 1));
-  return { start: first.toISOString().slice(0, 10), end };
+  return { start: new Date(Date.UTC(year, month - months, 1)).toISOString().slice(0, 10), end };
 }
-export const PERIOD_PRESETS = [[1, "이번 달"], [3, "최근 3개월"], [13, "최근 13개월"], ["year", "올해"]];
+export const PERIOD_PRESETS = [[3, "3개월"], [6, "6개월"], [12, "12개월"], ["all", "전체 기간"]];
 
-// 달별 합계의 전월·전년 같은 달 대비 증감률(%, 소수 첫째 자리). 비교할 달이 목록에 없거나 그 값이 0·빈 값이면 null.
+// 달별 합계의 전월·전년 같은 달 대비 증감률(%, 소수 첫째 자리)과 전년 같은 달의 값(yoyBase). 비교할 달의 값이 없거나 0이면 null.
 // months: "YYYY-MM" 목록, values: 같은 순서의 합계, partial: 조회 기간이 달 중간에서 끊겨 일부만 더한 달(비교하지도, 기준으로 쓰지도 않는다).
+// earlier: 조회 기간보다 앞선 달의 합계(Map). 12개월만 조회해도 전년 같은 달과 비교할 수 있게 기준 값을 따로 받는다.
 // 실증(광화문): 월별 사용량·요금의 증감률을 보고 싶다.
-export function monthlyChanges(months, values, partial = new Set()) {
+export function monthlyChanges(months, values, partial = new Set(), earlier = new Map()) {
   const byMonth = new Map(months.map((month, i) => [month, values[i]]));
   const shift = (ym, delta) => {
     const [year, month] = ym.split("-").map(Number);
     return new Date(Date.UTC(year, month - 1 + delta, 1)).toISOString().slice(0, 7);
   };
+  // 비교의 기준이 되는 달의 값. 일부만 더한 달은 기준으로 쓰지 않는다.
+  const baseValue = (month) => {
+    const value = byMonth.has(month) ? byMonth.get(month) : earlier.get(month);
+    return partial.has(month) || !Number.isFinite(value) ? null : value;
+  };
   const rate = (month, delta) => {
-    const base = shift(month, delta), now = byMonth.get(month), before = byMonth.get(base);
-    if (partial.has(month) || partial.has(base) || !Number.isFinite(now) || !Number.isFinite(before) || before === 0) return null;
+    const now = byMonth.get(month), before = baseValue(shift(month, delta));
+    if (partial.has(month) || !Number.isFinite(now) || !before) return null;
     return pct1(now - before, before);
   };
-  return months.map((month, i) => ({ month, value: values[i], mom: rate(month, -1), yoy: rate(month, -12), partial: partial.has(month) }));
+  return months.map((month, i) => ({ month, value: values[i], mom: rate(month, -1), yoy: rate(month, -12), yoyBase: baseValue(shift(month, -12)), partial: partial.has(month) }));
+}
+
+// 증감률의 기준(전월, 전년 같은 달)을 조회 기간 밖에서 가져올 때의 기간: 조회 시작 달의 1년 전 1일부터 조회 시작 전날까지.
+export function comparisonPeriod(start) {
+  const [year, month, day] = start.split("-").map(Number);
+  const iso = (date) => date.toISOString().slice(0, 10);
+  return { start: iso(new Date(Date.UTC(year - 1, month - 1, 1))), end: iso(new Date(Date.UTC(year, month - 1, day - 1))) };
 }
 
 // 조회 기간이 달 중간에서 시작하거나 끝나 일부만 들어간 달. 일 단위로 더하는 값(일일 사용량)의 증감률에서 뺀다.
@@ -87,11 +100,11 @@ export function sumFields(rows, fields) {
   }));
 }
 
-// 표에서 고른 행(chosen)과 그 합계. 고른 행이 지금 보이는 행 가운데 없으면 보이는 행 전부를 더한다.
+// 표에서 고른 행(chosen)과 그 합계. 고른 행만 더한다(고르지 않으면 합계가 없다). 표 아래에 "선택한 N개 합계"로 보인다.
 // rows: 지금 보이는 행, picked: 고른 행의 열쇠(Set), key: 행 → 열쇠. 통계의 월별 내역과 전체 현황의 계량기 목록이 함께 쓴다.
 export function pickedSum(rows, picked, key, fields) {
   const chosen = rows.filter((row) => picked.has(key(row)));
-  return { chosen, totals: sumFields(chosen.length ? chosen : rows, fields) };
+  return { chosen, totals: sumFields(chosen, fields) };
 }
 
 // 요금 합계에 들어간 청구월의 범위(청구서가 있는 첫 달과 마지막 달). 청구서가 없으면 null.

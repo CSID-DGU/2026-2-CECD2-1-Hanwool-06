@@ -88,7 +88,7 @@ export default function Dashboard({ data, collection }) {
       <div className="export-period-block">
         {/* 기간 바로가기: 시작일 칸이 가장 오래된 날에서 시작해, 최근 달을 고르려면 달력을 여러 번 넘겨야 했다(실증, 화곡) */}
         <div className="export-shortcuts">
-          {PERIOD_PRESETS.map(([months, label]) => <button key={label} type="button" className="text-button export-reset" onClick={() => {
+          {PERIOD_PRESETS.filter(([months]) => months !== "all").map(([months, label]) => <button key={label} type="button" className="text-button export-reset" onClick={() => {
             const preset = periodPreset(months, today);
             setPeriod({ start: preset.start < earliest ? earliest : preset.start, end: preset.end });
           }}>{label}</button>)}

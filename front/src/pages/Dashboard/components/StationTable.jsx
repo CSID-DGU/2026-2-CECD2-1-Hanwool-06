@@ -20,13 +20,14 @@ export default function StationTable({ stations, total = stations.length, filter
   const filter = (key) => (next) => onFilterChange?.(key, next);
   const riskItems = Object.entries(riskMeta).filter(([risk]) => !["all", "billing_only"].includes(risk))
     .map(([risk, meta]) => ({ value: risk, label: `${meta.label} ${riskCounts[risk] || 0}개` }));
-  // 고른 행의 합계(고르지 않으면 보이는 행 전부). 실증(성산): 외부망에서는 Excel 없이 화면에서 고른 값의 합계를 봐야 한다.
+  // 고른 행의 합계. 표 아래에 "선택한 N개 합계"로 보이고 고르는 대로 바뀐다. 실증(성산): 외부망에서는 Excel 없이 화면에서 고른 값의 합계를 봐야 한다.
   const [picked, setPicked] = useState(() => new Set());
   const { chosen, totals } = pickedSum(stations, picked, (station) => station.id, ["usage", "latestBillAmount"]);
   const allPicked = stations.length > 0 && chosen.length === stations.length;
   const togglePick = (id) => setPicked((current) => { const next = new Set(current); if (!next.delete(id)) next.add(id); return next; });
   // 더한 값의 날짜(청구 확인은 청구월)가 서로 다르면 합계 옆에 밝힌다.
-  const mixedDates = new Set((chosen.length ? chosen : stations).map((station) => (billingOnly ? station.latestBillMonth : station.dailyDate)).filter(Boolean)).size > 1;
+  const mixedDates = new Set(chosen.map((station) => (billingOnly ? station.latestBillMonth : station.dailyDate)).filter(Boolean)).size > 1;
+  const sumCell = (value, format, unit) => (value == null ? "—" : `${format(value)} ${unit}`);
   return (
     <section className="table-panel">
       <SectionTitle as="h2" right={actions}>
@@ -89,9 +90,9 @@ export default function StationTable({ stations, total = stations.length, filter
             ))}
           </tbody>
           {stations.length > 0 && <tfoot><tr className="stats-sum-row">
-            <th colSpan={5}>{chosen.length ? `고른 ${chosen.length}개 합계` : `보이는 ${stations.length}개 합계 (행을 고르면 고른 행만 더합니다)`}
-              {mixedDates && <small>{billingOnly ? "청구월" : "사용량 날짜"}이 서로 다른 값이 섞여 있습니다</small>}</th>
-            {billingOnly ? <td className="num">{won(totals.latestBillAmount)} 원</td> : <><td className="num">{ton(totals.usage)} 톤</td><td /><td /></>}
+            <th colSpan={5}>{`선택한 ${chosen.length}개 합계`}
+              {mixedDates && <small>{billingOnly ? "청구월이" : "사용량 날짜가"} 서로 다른 값이 섞여 있습니다</small>}</th>
+            {billingOnly ? <td className="num">{sumCell(totals.latestBillAmount, won, "원")}</td> : <><td className="num">{sumCell(totals.usage, ton, "톤")}</td><td /><td /></>}
           </tr></tfoot>}
         </table>
         {stations.length === 0 ? <EmptyNote>
