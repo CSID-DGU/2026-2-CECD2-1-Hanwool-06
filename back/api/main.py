@@ -482,7 +482,7 @@ def delete_user(user_id: int, user=Depends(auth.superadmin)):
         old = auth.public_user(c, row)
         # 활동 기록(audit_log·수집 작업)이 이 사용자를 가리키므로 행은 남긴다. 같은 이메일로 다시 등록할 수 있게 이메일은 비운다.
         c.execute('UPDATE users SET email=?,active=0,deleted_at=? WHERE id=?', (f'deleted-{user_id}@deleted.invalid', db.now(), user_id))
-        for table in ('sessions', 'office_members', 'chat_conversations'):
+        for table in ('sessions', 'office_members', 'chat_conversations', 'chat_turns'):
             c.execute(f'DELETE FROM {table} WHERE user_id=?', (user_id,))
         db.audit(c, user['id'], 'user_delete', user_id, {k: old[k] for k in ('email', 'name', 'role', 'office_ids')})
     return {'ok': True}

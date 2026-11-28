@@ -799,7 +799,7 @@ def _validated_answer(raw, kit, route, delivered_ids=None, primary_ids=None, pri
 
 # 사용자가 적은 고객번호(아리수는 앞자리 0을 포함한 9자리)는 서버가 담당 범위의 계량기로 바꾼다. 번호는 모델에도 대화 기록에도 남기지 않는다.
 # 실증(동대문): "을지로4가5역(고객번호 …)의 사용량"처럼 화면에 보이는 이름과 번호로 물었더니 역과 날짜를 다시 물었다.
-CUSTOMER_NUMBER = re.compile(r'(?<!\d)\d{9}(?!\d)')
+CUSTOMER_NUMBER = re.compile(r'(?<!\d)\d{9}(?![\d원톤건명])')   # 단위가 붙은 아홉 자리 수(금액·사용량)는 고객번호가 아니다
 NUMBER_MASK = '[고객번호]'
 NO_CUSTOMER_METER = '적어 주신 고객번호의 계량기를 담당 범위에서 찾지 못했습니다. 번호를 확인하거나 역 이름으로 질문해 주세요.'
 ONE_CUSTOMER_NUMBER = '고객번호는 한 번에 하나만 조회할 수 있습니다. 번호를 하나만 적어 다시 질문해 주세요.'
@@ -1255,12 +1255,14 @@ def _run(client, message, conversation, deadline, progress=_no_progress):
     missing_codes = set()
     delivered_ids, primary_ids = set(), set()
     # 아리수 값을 묻거나 잇는 질문은 서버가 먼저 조회해 모델에 넘긴다(위의 METER_STATUS 설명). 조회되지 않으면 평소대로 답한다.
+    pin_used = False   # 조회를 실제로 그 계량기로 좁혔을 때만 답 끝에 밝힌다(점검 문서만 찾은 답에는 붙이지 않는다)
     arisu_ids, arisu_status, arisu_fetched = set(), [], []
     if 'get_arisu_status' in schemas and (METER_STATUS.search(message) or route.intent == 'CAUSE_ANALYSIS' and ARISU_TOPIC.search(message)
                                           or carried and ARISU_FOLLOWUP.search(message) and not DAILY_WORDS.search(message)):
         progress('arisu')
         for station in route.stations[:3] or [None]:
             result = kit.execute('get_arisu_status', {'meter_ref': pin['meter_ref'] if pin else None, 'station': station, 'line': route.line, 'start_date': None, 'end_date': None})
+            pin_used = pin_used or bool(pin)
             encoded = _json(result)
             if result.get('error') or len(encoded.encode()) > MAX_TOOL_BYTES:
                 missing_codes.add(result.get('code') or 'result_too_large')
@@ -1276,8 +1278,6 @@ def _run(client, message, conversation, deadline, progress=_no_progress):
                | ({'pinned_meter': pin} if pin else {}))}]
     # "○월 ○째 주"로 받은 기간은 어떻게 해석했는지 답 끝에 밝힌다.
     period_note = f'\n\n조회 기간 안내: 질문의 주는 일요일로 시작하는 달력 기준 {week[0]}~{week[1]}로 보았습니다.' if week else ''
-    if pin:
-        period_note += _pin_note(pin)   # 어느 계량기 하나만 본 답인지 밝힌다
     aliases = {_station_key(station): _station_key(station) for station in route.stations}
     primary_groups = {group: set() for group in aliases.values()} if route.stations and route.intent != 'MAINTENANCE_GUIDE' else {'*': set()}
     # 아리수 조회만으로 답해도 되는 것은 사용자가 아리수 항목을 직접 물었을 때뿐이다. 그 밖의 질문은 LightGBM 조회 결과를 인용해야 한다.
@@ -1317,7 +1317,7 @@ def _run(client, message, conversation, deadline, progress=_no_progress):
                     answer += '\n\n' + notice
                 if 'corpus_not_registered' in missing_codes:
                     answer += '\n\n등록된 점검 문서 또는 검증 사례가 없어 해당 문서의 근거는 확인하지 못했습니다.'
-                return _result(answer + period_note, route, sources, config.OPENAI_MODEL), kit.context
+                return _result(answer + period_note + (_pin_note(pin) if pin_used else ''), route, sources, config.OPENAI_MODEL), kit.context
             except (ValueError, ValidationError, KeyError, TypeError) as exc:
                 # 질문에 맞는 근거가 이미 전달됐을 때만 한 번 고쳐 쓰게 한다. 근거가 없으면 고칠 거리가 없고,
                 # 마지막 차례에는 고쳐 쓸 기회가 없으니 아래의 조회 근거 표시로 끝낸다.
@@ -1342,7 +1342,7 @@ def _run(client, message, conversation, deadline, progress=_no_progress):
                     if notice:
                         answer += '\n\n' + notice
                     _remember(kit.context, [], _cites_arisu(kit, sources))
-                    return _result(answer + period_note, route, sources), kit.context
+                    return _result(answer + period_note + (_pin_note(pin) if pin_used else ''), route, sources), kit.context
                 break
         if calls + len(tool_calls) > MAX_TOOL_CALLS:
             break
@@ -1358,6 +1358,7 @@ def _run(client, message, conversation, deadline, progress=_no_progress):
                 if pin and 'meter_ref' in args:
                     # 고객번호로 지정한 계량기만 조회한다. 모델이 역 전체나 다른 계량기를 고르지 못한다.
                     args.update(meter_ref=pin['meter_ref'], station=pin['station'], line=None)
+                    pin_used = True
                 if name in WEB_TOOLS:
                     # 웹 검색은 요청한 역과 날짜로만 한다. 역을 정하지 않은 질문에는 쓰지 않는다.
                     if not route.stations or _station_key(args['station']) not in aliases:

@@ -161,6 +161,7 @@ class ApplicationTest(unittest.TestCase):
         with db.connect() as c:
             db.audit(c, staff['id'], 'meter_update', '000000001')
             c.execute("INSERT INTO chat_conversations(id,user_id,scope_fingerprint,updated_at) VALUES('chat1',?,'x',0)", (staff['id'],))
+            c.execute("INSERT INTO chat_turns(conversation_id,user_id,access,question,answer,created_at) VALUES('chat1',?,'x','질문','답',?)", (staff['id'], db.now()))
         self.assertEqual(self.client.delete(f"/api/users/{staff['id']}").status_code, 200)
         self.assertEqual(manager.get('/api/data').status_code, 401)
         self.assertNotIn(staff['id'], [u['id'] for u in self.client.get('/api/users').json()])
@@ -168,6 +169,7 @@ class ApplicationTest(unittest.TestCase):
         with db.connect() as c:
             self.assertEqual(c.execute("SELECT count(*) FROM audit_log WHERE actor_id=? AND action='meter_update'", (staff['id'],)).fetchone()[0], 1)
             self.assertIsNone(c.execute('SELECT 1 FROM chat_conversations WHERE user_id=?', (staff['id'],)).fetchone())
+            self.assertIsNone(c.execute('SELECT 1 FROM chat_turns WHERE user_id=?', (staff['id'],)).fetchone())   # 지난 대화 기록도 함께 지운다
             deleted = json.loads(c.execute("SELECT details FROM audit_log WHERE action='user_delete'").fetchone()[0])
         self.assertEqual((deleted['email'], deleted['office_ids']), ('staff@example.com', ['동부']))
         self.assertEqual(self.client.delete(f"/api/users/{staff['id']}").status_code, 404)

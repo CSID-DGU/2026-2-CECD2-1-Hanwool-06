@@ -649,6 +649,18 @@ class ChatAgentTest(unittest.TestCase):
         self.assertIn('고객번호로 지정한 동부역 화장실 계량기만 조회했습니다', result['answer'])
         self.assertEqual(context['pin'], 'secret-meter')
 
+    def test_the_meter_note_appears_only_when_a_lookup_was_narrowed_to_that_meter(self):
+        # 점검 문서만 찾은 답에 "그 계량기만 조회했습니다"를 붙이면 사실이 아니다.
+        self.kit.pin = Mock(return_value=dict(self.PIN))
+        self.kit.sources = [{'id': 's2', 'label': '점검 매뉴얼', 'kind': 'manual', 'meter_id': None, 'date': None, 'href': None, 'summary': '밸브 점검'}]
+        self.kit.evidence = {'s2': {'title': '점검 매뉴얼', 'kind': 'manual', 'untrusted_document': True, 'excerpt': '밸브를 잠그고 누수 여부를 확인한다.'}}
+        self.kit.execute = Mock(return_value={'registered': True, 'matches': [{'source_id': 's2', 'title': '점검 매뉴얼'}]})
+        self.responses = [response(route(intent='MAINTENANCE_GUIDE', date=None)), response(output=[tool('search_manuals', {'query': '밸브 점검'})]),
+                          response(answer(answer='밸브를 잠그고 누수 여부를 확인합니다.', source_ids=['s2']))]
+        with patch.object(chat_agent, '_customer_meter', return_value={'id': 'secret-meter', 'station_name': '동부역'}):
+            result = self.run_agent('고객번호 000000071 계량기의 밸브 점검 방법 알려줘')
+        self.assertEqual(result['answer'], '밸브를 잠그고 누수 여부를 확인합니다.')
+
     def test_a_customer_number_alone_asks_for_the_current_state_of_that_meter(self):
         self.kit.pin = Mock(return_value=dict(self.PIN))
         self.responses = [response(route(domain='UNCLEAR', intent='UNKNOWN', station=None, date=None)),
@@ -672,6 +684,8 @@ class ChatAgentTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)   # 분류 두 번뿐, 답을 만드는 호출은 없다
         for number in ('000999999', '000000071', '000000072'):
             self.assertNotIn(number, json.dumps(self.sent, ensure_ascii=False))
+        # 금액·사용량처럼 단위가 붙은 아홉 자리 수는 고객번호가 아니다
+        self.assertEqual(chat_agent._customer_numbers('요금이 123456789원이 맞아? 고객번호 000000071'), (['000000071'], '요금이 123456789원이 맞아? 고객번호 [고객번호]'))
 
     def test_a_followup_keeps_the_pinned_meter_until_the_station_is_named_again(self):
         self.kit.pin = Mock(return_value=dict(self.PIN))
