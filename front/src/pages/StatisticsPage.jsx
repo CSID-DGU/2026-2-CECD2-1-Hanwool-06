@@ -5,9 +5,10 @@ import { Card, SectionTitle } from "./Detail/ui.jsx";
 import LineChart from "./Detail/LineChart.jsx";
 import MonthlyChanges from "./MonthlyChanges.jsx";
 import FileLink from "../components/FileLink.jsx";
+import PeriodShortcuts from "../components/PeriodShortcuts.jsx";
 import Dropdown, { SelectField } from "../components/Dropdown.jsx";
 import { FilterHeader, SortHeader } from "../components/TableHeader.jsx";
-import { billedMonthRange, collectedRange, compactWonFormatter, comparisonPeriod, monthlyChanges, officeLines, partialMonths, PERIOD_PRESETS, periodPreset, pickedSum, STAT_GROUPS, stationOptions, statisticsPeriod, statRowKey } from "./statisticsData.js";
+import { billedMonthRange, collectedRange, compactWonFormatter, comparisonPeriod, matchingPreset, monthlyChanges, officeLines, partialMonths, periodPreset, pickedSum, STAT_GROUPS, stationOptions, statisticsPeriod, statRowKey } from "./statisticsData.js";
 import { compareText, nextSortKey, sortRows } from "../sorting.js";
 import { exportFilename, exportRange } from "../exportNames.js";
 
@@ -154,9 +155,11 @@ export default function StatisticsPage({ data }) {
           searchable searchPlaceholder="역명, 계량기 이름, 고객번호 검색" emptyText="일치하는 계량기가 없습니다." />
       </div>
       <button className="primary-button" disabled={loading}>{loading ? "조회 중…" : "조회"}</button>
-      {/* 조건이 없을 때도 자리는 남겨 둔다: 버튼이 나타났다 사라질 때 입력칸 폭이 흔들리지 않게 */}
-      <button type="button" className={`text-button stats-reset ${conditioned ? "" : "is-idle"}`} onClick={resetAll} disabled={!conditioned}>조건 초기화</button>
-      <p className="stats-presets">기간 바로가기{PERIOD_PRESETS.map(([months, label]) => <button key={label} type="button" className="text-button" onClick={() => applyPreset(months)}>{label}</button>)}</p>
+      {/* 둘째 줄: 날짜 칸 아래의 기간 바로가기와 오른쪽 끝의 조건 초기화. 초기화는 조건이 없을 때도 자리를 남겨 줄이 흔들리지 않는다 */}
+      <div className="stats-form-foot">
+        <PeriodShortcuts active={matchingPreset(filters.start, filters.end, endLimit, startLimit)} onPick={applyPreset} />
+        <button type="button" className={`text-button stats-reset ${conditioned ? "" : "is-idle"}`} onClick={resetAll} disabled={!conditioned}>조건 초기화</button>
+      </div>
     </form>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div aria-live="polite" aria-busy={loading}>

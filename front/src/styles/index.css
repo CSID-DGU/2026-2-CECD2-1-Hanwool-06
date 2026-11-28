@@ -152,22 +152,31 @@ button.line-badge[aria-pressed="false"] { background: var(--paper); box-shadow: 
 .file-action [aria-disabled="true"] { cursor: wait; opacity: .6; }
 .file-error { max-width: 300px; color: var(--alert); font-size: 12px; }
 .export-note { color: var(--mute); font-size: 12px; }
-/* 계량기 목록의 기간·내려받기 묶음: 1줄 [오른쪽 끝 "전체 기간" / 그 아래 기간 칸] [Excel 버튼], 2줄 안내(오른쪽 정렬).
+/* 계량기 목록의 기간·내려받기 묶음: 1줄 [기간: 바로가기, 시작일 ~ 종료일] [Excel 버튼], 2줄 안내(오른쪽 정렬).
    격자 폭은 1줄이 정하고, 안내 글은 그 폭 안에서 줄바꿈해 글자가 바뀌어도 버튼·칸 위치가 움직이지 않는다 */
 .export-panel { display: inline-grid; grid-template-columns: max-content; row-gap: 2px; }
-.export-panel-row { display: flex; align-items: flex-end; gap: 8px; }   /* Excel 버튼은 아래쪽 기간 칸과 같은 줄에 맞춘다 */
-.export-period-block { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
-.export-period { gap: 4px; height: 30px; color: var(--sub); font-size: 13px; font-weight: 600; }
+.export-panel-row { display: flex; align-items: center; gap: 8px; }
+.export-period { gap: 6px; height: 30px; color: var(--sub); font-size: 13px; font-weight: 600; }
+/* 기간 바로가기(3개월·6개월·12개월·전체 기간): 날짜 칸 옆에 붙는 한 덩어리의 버튼. 지금 기간과 같은 것이 눌린 모양이다 */
+.period-shortcuts { display: inline-flex; flex: none; height: 30px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--paper); overflow: hidden; }
+.period-shortcuts button { padding: 0 10px; border: 0; border-left: 1px solid var(--rule-soft); background: none; color: var(--sub); font-size: 12px; font-weight: 400; white-space: nowrap; }
+.period-shortcuts button:first-child { border-left: 0; }
+.period-shortcuts button:hover { background: var(--ground); color: var(--ink); }
+.period-shortcuts button[aria-pressed="true"] { background: #eef0f8; color: var(--brand); font-weight: 600; }
+.period-shortcuts button:focus-visible { outline-offset: -2px; }
 .export-period input { width: 132px; height: 30px; font-weight: 400; }
 /* 기간 칸·Excel 버튼·줄 높이를 모두 30px로 고정한다(제목 오른쪽 버튼의 공통 크기, 통계 화면 Excel 버튼과 같음) */
 .export-panel-row .secondary-button { height: 30px; min-height: 30px; }
 /* 역 상세 맨 아래 내려받기 줄: 안내 글과 버튼 사이, 버튼끼리 사이를 띄운다 */
 .export-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; color: var(--sub); font-size: 13px; }
 .export-toolbar > span:first-child { margin-right: 6px; }
-.export-panel .export-reset { padding: 0; font-size: 12px; }
-.export-shortcuts { display: flex; gap: 10px; }
 .export-panel .export-note { width: 0; min-width: 100%; margin: 4px 0 0; color: var(--mute); font-size: 12px; font-weight: 400; text-align: right; }
 .export-panel .export-note.is-error { color: var(--alert); }
+/* 좁은 화면: 기간 묶음이 화면보다 넓어지지 않게 바로가기·날짜 칸·Excel 버튼을 여러 줄로 나눈다 */
+@media (max-width: 820px) {
+  .export-panel { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
+  .export-panel-row, .export-period { flex-wrap: wrap; justify-content: flex-end; height: auto; }
+}
 
 /* 대화상자 */
 .editor-dialog, .ag-dialog { width: calc(100% - 32px); max-width: 560px; max-height: 90vh; padding: 0; border: 1px solid var(--rule); border-radius: 6px; box-shadow: 0 12px 40px rgba(16, 24, 40, .18); color: var(--ink); }

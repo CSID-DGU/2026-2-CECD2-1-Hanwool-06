@@ -8,7 +8,8 @@ import { EmptyNote, SectionTitle } from "../Detail/ui.jsx";
 import { exportUrl } from "../../api.js";
 import FileLink from "../../components/FileLink.jsx";
 import { exportFilename, exportRange } from "../../exportNames.js";
-import { PERIOD_PRESETS, periodPreset, statisticsPeriod } from "../statisticsData.js";
+import { matchingPreset, periodPreset, statisticsPeriod } from "../statisticsData.js";
+import PeriodShortcuts from "../../components/PeriodShortcuts.jsx";
 import CollectionPanel from "../../components/CollectionPanel.jsx";
 
 export default function Dashboard({ data, collection }) {
@@ -81,25 +82,21 @@ export default function Dashboard({ data, collection }) {
   ].filter(Boolean);
   const setters = { searchTerm: setSearchTerm, selectedLine: setSelectedLine, selectedOffice: setSelectedOffice, selectedRisk: setSelectedRisk };
   // 기간 선택·내려받기 묶음. 칸 위치가 글자 길이에 따라 움직이지 않도록 고정 격자로 둔다:
-  // 1줄 [오른쪽 끝 "전체 기간" / 그 아래 기간 칸] [Excel 버튼], 2줄 안내(1줄 폭 안에서 오른쪽 정렬·줄바꿈).
-  // "전체 기간"은 기본 기간이면 자리만 차지해, 나타나고 사라져도 아래 안내가 움직이지 않는다.
+  // 한 줄에 [기간: 바로가기, 시작일 ~ 종료일] [Excel 버튼], 그 아래 안내(1줄 폭 안에서 오른쪽 정렬·줄바꿈).
+  // 바로가기는 날짜 칸 옆의 한 덩어리 버튼이다. 기간을 고르지 않은 처음 상태는 "전체 기간"이 눌린 모양이다.
+  // 실증(화곡): 시작일 칸이 가장 오래된 날에서 시작해, 최근 달을 고르려면 달력을 여러 번 넘겨야 했다.
+  const pickPeriod = (months) => {
+    if (months === "all") { setPeriod({ start: "", end: "" }); return; }
+    const preset = periodPreset(months, today);
+    setPeriod({ start: preset.start < earliest ? earliest : preset.start, end: preset.end });
+  };
   const exportPanel = <div className="export-panel">
     <div className="export-panel-row">
-      <div className="export-period-block">
-        {/* 기간 바로가기: 시작일 칸이 가장 오래된 날에서 시작해, 최근 달을 고르려면 달력을 여러 번 넘겨야 했다(실증, 화곡) */}
-        <div className="export-shortcuts">
-          {PERIOD_PRESETS.filter(([months]) => months !== "all").map(([months, label]) => <button key={label} type="button" className="text-button export-reset" onClick={() => {
-            const preset = periodPreset(months, today);
-            setPeriod({ start: preset.start < earliest ? earliest : preset.start, end: preset.end });
-          }}>{label}</button>)}
-          <button type="button" className="text-button export-reset" style={periodActive ? undefined : { visibility: "hidden" }} tabIndex={periodActive ? 0 : -1}
-            aria-hidden={periodActive ? undefined : true} onClick={() => setPeriod({ start: "", end: "" })}>전체 기간</button>
-        </div>
-        <span className="dt-date export-period">기간
-          <input type="date" value={periodStart} max={periodEnd} aria-label="조회·내려받기 시작일" onChange={(e) => setPeriod((p) => ({ ...p, start: e.target.value }))} />
-          ~<input type="date" value={periodEnd} min={periodStart} aria-label="조회·내려받기 종료일" onChange={(e) => setPeriod((p) => ({ ...p, end: e.target.value }))} />
-        </span>
-      </div>
+      <span className="dt-date export-period">기간
+        <PeriodShortcuts active={periodActive ? matchingPreset(periodStart, periodEnd, today, earliest) : "all"} onPick={pickPeriod} />
+        <input type="date" value={periodStart} max={periodEnd} aria-label="조회·내려받기 시작일" onChange={(e) => setPeriod((p) => ({ ...p, start: e.target.value }))} />
+        ~<input type="date" value={periodEnd} min={periodStart} aria-label="조회·내려받기 종료일" onChange={(e) => setPeriod((p) => ({ ...p, end: e.target.value }))} />
+      </span>
       {exportBlocked ? <>
         {!billingOnly && <button type="button" className="secondary-button" disabled>사용량 Excel</button>}
         <button type="button" className="secondary-button" disabled>청구내역 Excel</button>

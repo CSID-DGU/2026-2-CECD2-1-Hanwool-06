@@ -54,6 +54,15 @@ export function periodPreset(months, end, first = null) {
   return { start: new Date(Date.UTC(year, month - months, 1)).toISOString().slice(0, 10), end };
 }
 export const PERIOD_PRESETS = [[3, "3개월"], [6, "6개월"], [12, "12개월"], ["all", "전체 기간"]];
+// 지금 기간(start~end)과 같은 바로가기의 값. 없으면(직접 고친 기간) null. limit: 고를 수 있는 마지막 날, first: 자료가 있는 첫날.
+// 자료가 짧아 여러 바로가기가 같은 기간이 되면 가장 넓은 것(전체 기간)으로 본다.
+export function matchingPreset(start, end, limit, first = null) {
+  const same = ([months]) => {
+    const preset = periodPreset(months, limit, first);
+    return (first && preset.start < first ? first : preset.start) === start && preset.end === end;
+  };
+  return [...PERIOD_PRESETS].reverse().find(same)?.[0] ?? null;
+}
 
 // 달별 합계의 전월·전년 같은 달 대비 증감률(%, 소수 첫째 자리)과 전년 같은 달의 값(yoyBase). 비교할 달의 값이 없거나 0이면 null.
 // months: "YYYY-MM" 목록, values: 같은 순서의 합계, partial: 조회 기간이 달 중간에서 끊겨 일부만 더한 달(비교하지도, 기준으로 쓰지도 않는다).

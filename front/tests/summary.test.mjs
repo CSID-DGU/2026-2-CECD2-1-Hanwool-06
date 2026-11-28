@@ -41,7 +41,7 @@ test("the summary lists meters whose Arisu card shows a leak warning or a meter 
 
 // ---- 실증에서 나온 작은 화면 보완 ----
 import { noVerdictText } from "../src/pages/Detail/data.js";
-import { billedMonthRange, officeLines, PERIOD_PRESETS, periodPreset } from "../src/pages/statisticsData.js";
+import { billedMonthRange, matchingPreset, officeLines, PERIOD_PRESETS, periodPreset } from "../src/pages/statisticsData.js";
 
 // 광화문: 자료 없는 날짜를 누를 수 없어 자료 없음·분석 대기 안내를 볼 수 없었다. 세 상태를 문구로 가른다.
 test("a day without a verdict says whether usage is missing, collected but unjudged, or not judged yet", () => {
@@ -70,6 +70,22 @@ test("period shortcuts cover the last 3, 6 or 12 months from the first day of a 
   // 전체 기간은 자료가 있는 첫날부터. 첫날을 모르면 아주 이른 날부터 조회한다.
   assert.deepEqual(periodPreset("all", "2026-11-28", "2024-03-05"), { start: "2024-03-05", end: "2026-11-28" });
   assert.deepEqual(periodPreset("all", "2026-11-28"), { start: "2000-01-01", end: "2026-11-28" });
+});
+
+// 바로가기는 날짜 칸 옆의 한 덩어리 버튼이고, 지금 기간과 같은 것이 눌린 모양으로 보인다(전에는 날짜 칸 위에 글자 링크로 떠 있었다).
+test("the shortcut that equals the chosen period is shown as pressed", async () => {
+  assert.equal(matchingPreset("2026-09-01", "2026-11-28", "2026-11-28", "2024-03-05"), 3);
+  assert.equal(matchingPreset("2025-12-01", "2026-11-28", "2026-11-28", "2024-03-05"), 12);
+  assert.equal(matchingPreset("2024-03-05", "2026-11-28", "2026-11-28", "2024-03-05"), "all");
+  assert.equal(matchingPreset("2026-09-02", "2026-11-28", "2026-11-28", "2024-03-05"), null);   // 직접 고친 기간
+  // 자료가 석 달도 안 되면 모든 바로가기가 같은 기간이 된다. 그때는 전체 기간으로 본다.
+  assert.equal(matchingPreset("2026-10-10", "2026-11-28", "2026-11-28", "2026-10-10"), "all");
+  await rendering(async (render) => {
+    const html = await render("/src/components/PeriodShortcuts.jsx", { active: 6, onPick() {} });
+    assert.match(html, /role="group" aria-label="기간 바로가기"/);
+    assert.deepEqual([...html.matchAll(/aria-pressed="(true|false)">([^<]+)</g)].map((m) => [m[2], m[1]]),
+      [["3개월", "false"], ["6개월", "true"], ["12개월", "false"], ["전체 기간", "false"]]);
+  });
 });
 
 // 태릉: 통계의 요금 합계가 어느 청구월의 것인지 화면에 없다.
