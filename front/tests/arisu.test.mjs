@@ -85,9 +85,9 @@ test("detail opens on the last verdict, keeps warnings, and shows Arisu status i
     assert.doesNotMatch(current, /dt-risk-reading/);
 
     const faultDay = render("#/detail?meter=a&date=2026-10-22");
-    assert.match(faultDay, /2026-10-22에는 위험도 분석 결과가 없습니다/);
+    assert.match(faultDay, /수집된 사용량이 없어 위험도를 판정하지 않았습니다\(자료 없음\)/);
     assert.match(faultDay, /<p class="dt-risk-reading">계량기 상태: 통신 장애<\/p>/);
-    assert.match(render("#/detail?meter=a&date=2026-10-24"), /아직 판정 전입니다/);
+    assert.match(render("#/detail?meter=a&date=2026-10-24"), /아직 수집·판정 전인 날짜입니다\(분석 대기\)/);
 
     // The last day is a data check: its warning must lead the page, not a blank verdict for today.
     const stalled = render(undefined, { ...data, risk: { a: [{ date: "2026-10-23", pred: null, actual: 0, residual: null, err: true, reason: "값 그대로", since: "2026-09-01", days: 53, usual: 17.5 }] } });

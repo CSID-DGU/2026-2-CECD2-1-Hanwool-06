@@ -279,6 +279,30 @@ class ApplicationTest(unittest.TestCase):
         self.assertEqual(labels('000000002').status_code, 404)
         manager.close()
 
+    def test_summary_percent_rounds_the_way_the_detail_screen_does(self):
+        # 역 상세(자바스크립트 Math.round)는 .5를 위로 올린다. 파이썬 round는 짝수 쪽으로 가서 업무 요약과 역 상세가 1%p 달라질 수 있었다.
+        meter = {'id': 'm', 'customer_number': '1', 'display_name': '가역1', 'office_name': '동부', 'purpose': ''}
+        pct = lambda residual: data_access.item_from_row(meter, {'date': '2026-08-31', 'pred': 8, 'residual': residual})['pct']
+        self.assertEqual((pct(1), pct(-1), pct(3)), (13, -12, 38))
+
+    def test_a_field_check_result_keeps_its_note_and_what_it_was_changed_from(self):
+        # 실증(당산): 현장 확인 결과를 바꿀 때 까닭을 적을 비고란이 필요하다. 바꾸기 전 결과와 비고도 다시 볼 수 있어야 한다.
+        self.login()
+        self.create_manager()
+        manager = TestClient(main.app, base_url='http://localhost')
+        self.login(manager, 'staff@example.com', 'ManagerPass!234')
+        save = lambda **body: manager.post('/api/risk-labels', json={'meter_id': '000000001', 'date': '2026-08-31'} | body)
+        self.assertEqual(save(label='anomaly', note='  화장실 변기 누수 확인  ').json()['note'], '화장실 변기 누수 확인')
+        self.assertEqual(save(label='normal', note='청소 작업으로 확인돼 정정').status_code, 200)
+        row = manager.get('/api/risk-labels', params={'meter_id': '000000001'}).json()['2026-08-31']
+        self.assertEqual((row['label'], row['note']), ('normal', '청소 작업으로 확인돼 정정'))
+        self.assertEqual([(h['label'], h['note'], h['user_name']) for h in row['history']],
+                         [('anomaly', '화장실 변기 누수 확인', '담당자'), ('normal', '청소 작업으로 확인돼 정정', '담당자')])
+        self.assertEqual(save(label='normal').json()['note'], '')   # 비고는 선택이다
+        for bad in ('x' * 301, '줄\n바꿈'):
+            self.assertEqual(save(label='normal', note=bad).status_code, 422)
+        manager.close()
+
     def test_user_list_shows_latest_successful_login(self):
         root = self.login()
         staff = self.create_manager()
@@ -1022,6 +1046,115 @@ class ApplicationTest(unittest.TestCase):
         self.assertNotIn('동부역2', subject + body)
         failed = {'status': 'failed', 'message': '확인', 'display_name': '서부역5', 'customer_number': '000000002'}
         self.assertIn('서부역 5호선(000000002)', mailer.build_collection_alert_html({'day': '2026-09-23', 'retries': 0, 'items': [failed]}))
+
+    def test_alert_mail_is_a_complete_message_and_a_failure_says_why(self):
+        # 실증: '발송 완료'인데 받지 못했다는 보고가 여럿. 받는 서버가 걸러 내지 않도록 날짜·메시지 ID·글자 본문을 갖추고, 실패는 이유를 나눠 알린다.
+        import email
+        import smtplib
+        outbox, failure = [], []
+
+        class Smtp:
+            def __init__(self, *args, **kwargs): pass
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def starttls(self, **kwargs): pass
+            def login(self, *args): pass
+            def sendmail(self, sender, recipients, message):
+                if failure:
+                    raise failure[0]
+                outbox.append(message)
+                return {}
+        html = mailer.build_alert_html({'역명': '동부역 2호선', '날짜': '2026-08-31', '심각도': '경고'})
+        with patch.object(config, 'SMTP_USER', 'sender@example.com'), patch.object(config, 'SMTP_PASS', 'x' * 16), \
+                patch.object(config, 'ALERT_FROM', 'sender@example.com'), patch.object(mailer.smtplib, 'SMTP', Smtp):
+            self.assertEqual(mailer.send_mail('[경고] 동부역 2호선 수도 사용량 확인 (2026-08-31)', html, 'a@example.com'), {'sent': True, 'to': ['a@example.com']})
+            message = email.message_from_string(outbox[0]) if isinstance(outbox[0], str) else email.message_from_bytes(outbox[0])
+            self.assertTrue(message['Date'])
+            self.assertTrue(message['Message-ID'].endswith('@example.com>'))
+            parts = [part for part in message.walk() if not part.is_multipart()]
+            self.assertEqual([part.get_content_type() for part in parts], ['text/plain', 'text/html'])
+            text = parts[0].get_payload(decode=True).decode()
+            self.assertIn('동부역 2호선', text)
+            self.assertNotIn('<', text)
+            for error, expected in ((smtplib.SMTPAuthenticationError(535, b'bad'), '로그인'), (TimeoutError(), '연결'),
+                                    (smtplib.SMTPRecipientsRefused({'a@example.com': (550, b'no')}), '받는 주소')):
+                failure[:] = [error]
+                result = mailer.send_mail('제목', html, 'a@example.com')
+                self.assertFalse(result['sent'])
+                self.assertIn(expected, result['reason'])
+
+    def test_only_a_server_admin_sends_a_test_mail_and_only_to_their_own_address(self):
+        # 알림 메일이 도착하는지 실험하려고 서버 관리자가 본인에게 보내는 시험 메일. 총괄 관리자와 사업소 관리자는 쓰지 못한다.
+        self.login()
+        self.create_manager()
+        manager = TestClient(main.app, base_url='http://localhost')
+        self.login(manager, 'staff@example.com', 'ManagerPass!234')
+        with patch.object(mailer, 'send_mail', return_value={'sent': True, 'to': ['chief@example.com']}) as send:
+            for client in (self.client, manager):   # 총괄 관리자, 사업소 관리자
+                refused = client.post('/api/mail-test')
+                self.assertEqual((refused.status_code, refused.json()['detail']), (403, '시험 메일은 서버 관리자만 보낼 수 있습니다.'))
+            send.assert_not_called()
+            self.server_admin('chief@example.com')
+            self.login()   # 직급이 바뀌면 다시 로그인한다
+            response = self.client.post('/api/mail-test')
+            self.assertEqual((response.status_code, response.json()), (200, {'sent': True, 'to': ['chief@example.com']}))
+            subject, body, to = send.call_args.args
+            self.assertEqual(to, 'chief@example.com')   # 받는 사람은 요청에서 받지 않고 본인 계정 주소로 정한다
+            self.assertIn('[시험]', subject)
+            self.assertIn('이상징후 알림이 아닙니다', body)
+            with db.connect() as c:
+                record = c.execute("SELECT details FROM audit_log WHERE action='mail_test' ORDER BY id DESC LIMIT 1").fetchone()
+                self.assertEqual(json.loads(record['details']), {'to': ['chief@example.com'], 'accepted': ['chief@example.com']})
+                for _ in range(9):
+                    db.audit(c, None, 'mail_test')   # 다른 사람의 기록은 세지 않는다
+                actor = c.execute("SELECT id FROM users WHERE email='chief@example.com'").fetchone()['id']
+                for _ in range(9):
+                    db.audit(c, actor, 'mail_test')
+            capped = self.client.post('/api/mail-test')
+            self.assertEqual(capped.status_code, 429)
+            self.assertIn('한 시간에 10회', capped.json()['detail'])
+            self.assertEqual(send.call_count, 1)
+        manager.close()
+
+    def test_a_server_admin_sends_one_of_todays_anomalies_as_the_test_mail_to_themself_only(self):
+        # 시험 메일로 오늘의 주의·경고 하나를 고르면 실제 알림과 같은 내용이 서버 관리자 본인에게만 간다. 담당자에게는 가지 않는다.
+        self.login()
+        self.create_manager()   # 동부 사업소 담당자. 실제 알림이면 이 사람이 받는다.
+        with db.connect() as c:
+            c.execute("UPDATE meters SET display_name='동부역2' WHERE id='000000001'")
+        self.server_admin('chief@example.com')
+        self.login()
+        with patch.object(mailer, 'send_mail', return_value={'sent': True, 'to': ['chief@example.com']}) as send:
+            response = self.client.post('/api/mail-test', json={'meter_id': '000000001', 'date': '2026-08-31'})
+            self.assertEqual(response.status_code, 200, response.text)
+            subject, body, to = send.call_args.args
+            self.assertEqual(to, 'chief@example.com')
+            self.assertEqual(subject, '[시험] [경고] 동부역 2호선 수도 사용량 확인 (2026-08-31)')
+            for text in ('상수도 이상징후 확인 요청', '예측 대비(%)', '담당자에게는 보내지 않았습니다'):
+                self.assertIn(text, body)
+            # 주의·경고가 아닌 날과 없는 계량기는 고를 수 없다
+            catalog.data_sources.return_value[1]['000000001'].append({'date': '2026-08-30', 'actual': 10, 'pred': 10, 'residual': 0, 'z': 0, 'severity': '정상', 'dir': '', 'err': False})
+            self.assertEqual(self.client.post('/api/mail-test', json={'meter_id': '000000001', 'date': '2026-08-30'}).status_code, 422)
+            self.assertEqual(self.client.post('/api/mail-test', json={'meter_id': 'missing'}).status_code, 404)
+            self.assertEqual(send.call_count, 1)
+        with db.connect() as c:
+            record = c.execute("SELECT target,details FROM audit_log WHERE action='mail_test' ORDER BY id DESC LIMIT 1").fetchone()
+        self.assertEqual((record['target'], json.loads(record['details'])['to']), ('000000001:2026-08-31', ['chief@example.com']))
+        # 실제 알림 메일의 내용은 그대로다(시험 문구가 섞이지 않는다)
+        self.assertNotIn('시험', mailer.build_alert_html({'역명': '동부역 2호선'}))
+
+    def test_alert_record_keeps_who_it_went_to_and_why_it_failed(self):
+        # 발송 기록과 수신함을 대조할 수 있게, 누구에게 보냈고 메일 서버가 누구 것을 받았는지, 실패했으면 이유를 남긴다
+        self.login()
+        self.create_manager()
+        outcomes = [{'sent': True, 'to': ['staff@example.com']}, {'sent': False, 'reason': '메일 서버 로그인에 실패했습니다.'}]
+        with patch.object(mailer, 'send_mail', side_effect=outcomes):
+            for meter in ('000000001', '000000002'):
+                self.assertEqual(self.client.post('/api/alert', json={'meter_id': meter, 'date': '2026-08-31'}).status_code, 200)
+        with db.connect() as c:
+            records = [(r['action'], json.loads(r['details'])) for r in c.execute("SELECT action,details FROM audit_log WHERE action IN ('alert_sent','alert_failed') ORDER BY id")]
+        self.assertEqual(records, [('alert_sent', {'to': ['staff@example.com'], 'accepted': ['staff@example.com']}),
+                                   ('alert_failed', {'to': [], 'accepted': [], 'reason': '메일 서버 로그인에 실패했습니다.'})])
 
     def test_invalid_model_response_uses_safe_failure_instead_of_react_objects(self):
         self.login()

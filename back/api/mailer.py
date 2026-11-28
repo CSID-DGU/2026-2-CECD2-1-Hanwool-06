@@ -1,22 +1,31 @@
 """User-triggered alerts to assigned office managers, and the daily collection failure notice to superadmins."""
+import re
 import smtplib
 import ssl
+from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from email.utils import formataddr
-from html import escape
+from email.utils import formataddr, formatdate, make_msgid
+from html import escape, unescape
 from . import catalog, config
 
 
 def send_mail(subject, body_html, to=None):
+    """sent=True는 메일 서버가 받아 줬다는 뜻이다. 받는 쪽 서버가 그 뒤에 거부하거나 격리한 것은 여기서 알 수 없다(반송은 보낸 계정 메일함으로 온다)."""
     if not config.smtp_ready():
         return {'sent': False, 'reason': '서버에 메일(SMTP) 설정이 없어 보내지 못했습니다.'}
     recipients = [a.strip() for a in (to or '').split(',') if a.strip()]
     if not recipients:
         return {'sent': False, 'reason': '이 사업소에는 메일을 받을 담당자가 없습니다.'}
-    msg = MIMEText(body_html, 'html', 'utf-8')
+    # 날짜·메시지 ID가 없거나 HTML만 있는 메일은 기관 메일 서버가 스팸으로 거르기 쉽다. 글자 본문은 HTML에서 태그만 걷어 만든다.
+    text = re.sub(r'[ \t]+', ' ', unescape(re.sub(r'<[^>]+>', ' ', re.sub(r'</(?:tr|p|h2)>', '\n', body_html)))).strip()
+    msg = MIMEMultipart('alternative')
+    msg.attach(MIMEText(text, 'plain', 'utf-8'))
+    msg.attach(MIMEText(body_html, 'html', 'utf-8'))
     msg['Subject'] = subject
     msg['From'] = formataddr(('물샘이 (상수도 이상징후 관제)', config.ALERT_FROM))
     msg['To'] = ', '.join(recipients)
+    msg['Date'] = formatdate(localtime=True)
+    msg['Message-ID'] = make_msgid(domain=config.ALERT_FROM.rpartition('@')[2] or None)
     try:
         with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=20) as smtp:
             smtp.starttls(context=ssl.create_default_context())
@@ -24,18 +33,30 @@ def send_mail(subject, body_html, to=None):
             refused = smtp.sendmail(config.ALERT_FROM, recipients, msg.as_string())
         return {'sent': not refused, 'to': [r for r in recipients if r not in refused],
                 **({'reason': '일부 담당자에게는 보내지 못했습니다.'} if refused else {})}
+    except smtplib.SMTPAuthenticationError:
+        return {'sent': False, 'reason': '메일 서버 로그인에 실패해 보내지 못했습니다. 서버의 메일 계정 설정을 확인해야 합니다.'}
+    except smtplib.SMTPRecipientsRefused:
+        return {'sent': False, 'reason': '메일 서버가 받는 주소를 모두 거부했습니다. 담당자 메일 주소를 확인하세요.'}
     except (smtplib.SMTPException, OSError):
-        return {'sent': False, 'reason': '메일을 보내지 못했습니다. 서버의 메일 설정을 확인하세요.'}
+        return {'sent': False, 'reason': '메일 서버에 연결하지 못했거나 서버가 메일을 받지 않았습니다. 잠시 후 다시 시도하세요.'}
 
 
-def build_alert_html(item):
+def build_alert_html(item, note=''):
+    """이상 알림 본문. note: 본문 끝에 덧붙일 한 문단(시험 메일 표시). 실제 알림에는 없다."""
     def safe(value):
         return escape(str(value if value is not None else '미확인'))
     rows = ''.join(f'<tr><th>{safe(k)}</th><td>{safe(v)}</td></tr>' for k, v in [
         ('역명', item.get('역명')), ('사업소', item.get('영업사업소')), ('고객번호', item.get('고객번호')),
         ('기준일', item.get('날짜')), ('심각도', item.get('심각도')), ('실제 사용량(톤)', item.get('actual_ton')),
         ('예측 사용량(톤)', item.get('predicted_ton')), ('예측 대비(%)', item.get('pct'))])
-    return f'<html><body><h2>상수도 이상징후 확인 요청</h2><table>{rows}</table><p>관제 화면에서 담당자가 보낸 알림입니다. 원인은 현장에서 확인해야 합니다.</p></body></html>'
+    return f'<html><body><h2>상수도 이상징후 확인 요청</h2><table>{rows}</table><p>관제 화면에서 담당자가 보낸 알림입니다. 원인은 현장에서 확인해야 합니다.</p>{f"<p>{escape(note)}</p>" if note else ""}</body></html>'
+
+
+def build_test_html(sent_at):
+    """서버 관리자가 본인에게 보내는 시험 메일. 알림 메일과 같은 꼴(제목, 표, 한 문단)이라 받는 쪽 메일 서버가 같은 식으로 다룬다."""
+    rows = ''.join(f'<tr><th>{escape(k)}</th><td>{escape(v)}</td></tr>' for k, v in [('보낸 시각', sent_at), ('보낸 주소', config.ALERT_FROM)])
+    return (f'<html><body><h2>물샘이 메일 발송 시험</h2><table>{rows}</table>'
+            '<p>서버 관리자가 알림 메일이 도착하는지 확인하려고 본인에게 보낸 시험 메일입니다. 이상징후 알림이 아닙니다.</p></body></html>')
 
 
 def build_collection_alert_html(alert):

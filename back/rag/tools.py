@@ -585,6 +585,14 @@ class ChatTools:
                                meter=meter, day=end_date, key=('history', meter['id'], start_date, end_date),
                                summary=f"{start_date}~{end_date}, 유효 관측 {entry['statistics']['valid_days']}일 / {days}일, 결측·자료 확인은 합계에서 제외")
             facts['source_id'] = sid
+            # 직전 7일에도 그 기간을 여는 출처를 둔다. 두 기간을 비교한 답이 각 기간의 근거를 따로 열 수 있다.
+            # 같은 기간을 직접 조회한 출처(위)의 근거를 덮어쓰지 않도록 키를 따로 쓴다.
+            previous = facts['statistics']['weeks']['previous_week']
+            if previous['valid_days']:
+                previous['source_id'] = self._source(
+                    f"{meter['display_name']} {previous['start_date']}~{previous['end_date']} 이력", 'history', entry['info'] | previous,
+                    meter=meter, day=previous['end_date'], key=('previous_week', meter['id'], previous['start_date'], previous['end_date']),
+                    summary=f"{previous['start_date']}~{previous['end_date']}, 유효 관측 {previous['valid_days']}일 / 7일, 합계 {previous['total_ton']}톤")
         aggregate.update(meter_count=len(meters), returned_meter_count=len(result),
                          meters_truncated=len(meters) > len(result),
                          returned_row_count=sum(len(facts['rows']) for facts in result),

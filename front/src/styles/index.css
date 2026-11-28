@@ -165,6 +165,7 @@ button.line-badge[aria-pressed="false"] { background: var(--paper); box-shadow: 
 .export-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; color: var(--sub); font-size: 13px; }
 .export-toolbar > span:first-child { margin-right: 6px; }
 .export-panel .export-reset { padding: 0; font-size: 12px; }
+.export-shortcuts { display: flex; gap: 10px; }
 .export-panel .export-note { width: 0; min-width: 100%; margin: 4px 0 0; color: var(--mute); font-size: 12px; font-weight: 400; text-align: right; }
 .export-panel .export-note.is-error { color: var(--alert); }
 

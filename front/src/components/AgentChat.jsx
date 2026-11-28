@@ -26,8 +26,9 @@ function Sources({ sources, onNavigate }) {
       const web = href ? null : chatWebHref(source);
       const label = typeof source?.label === "string" ? source.label : `자료 ${index + 1}`;
       return <li key={`${source?.id || "source"}-${index}`}>
-        {href ? <a href={href} onClick={onNavigate}>{label}<span aria-hidden="true"> ↗</span></a>
-          : web ? <a href={web} target="_blank" rel="noopener noreferrer">{label}<span className="chat-source-kind"> 웹 검색, {new URL(web).hostname}</span></a>
+        {/* 두 종류를 글로 구분한다(실증, 태릉: 역 자료 출처를 눌렀는데 새 창이 아니라 화면이 바뀌어 당황했다) */}
+        {href ? <a href={href} onClick={onNavigate}>{label}<span className="chat-source-kind"> 역 상세로 이동, 대화는 유지됩니다</span></a>
+          : web ? <a href={web} target="_blank" rel="noopener noreferrer">{label}<span className="chat-source-kind"> 웹 검색, {new URL(web).hostname}, 새 창</span></a>
           : <span>{label}</span>}
         {typeof source?.summary === "string" && source.summary && <p>{source.summary}</p>}
       </li>;

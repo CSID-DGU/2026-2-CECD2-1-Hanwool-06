@@ -43,6 +43,11 @@
 .dt-risk-label .secondary-button[aria-pressed="true"] { border-color: var(--brand); background: var(--brand); color: #fff; }
 .dt-risk-label small { color: var(--mute); }
 .dt-risk-label .form-error { flex-basis: 100%; margin: 0; }
+.dt-risk-note { display: flex; flex: 1 1 100%; align-items: center; gap: 8px; color: var(--sub); }
+.dt-risk-note input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--paper); font: inherit; }
+.dt-risk-history { flex-basis: 100%; color: var(--sub); }
+.dt-risk-history summary { width: fit-content; cursor: pointer; }
+.dt-risk-history ol { margin: 6px 0 0; padding-left: 20px; }
 .empty-state + .dt-risk-reading { margin-top: -22px; padding-bottom: 14px; text-align: center; }
 /* 아리수 원격검침: 평소(안전·정상)는 조용하고 주의·경고·장애일 때만 바탕색을 칠해 눈에 띄게 한다 */
 .dt-arisu-stats { grid-template-columns: repeat(3, 1fr); margin: 0; border: 0; }

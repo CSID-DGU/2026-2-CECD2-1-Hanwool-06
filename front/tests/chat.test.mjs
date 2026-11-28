@@ -179,7 +179,7 @@ test("date-linked detail shows the requested day, while an ordinary link still s
 
 test("missing dates and error-only dates never fall back to a newer normal analysis", () => {
   const missing = detail("2026-08-15");
-  assert.match(missing, /2026-08-15에는 위험도 분석 결과가 없습니다/);
+  assert.match(missing, /수집된 사용량이 없어 위험도를 판정하지 않았습니다\(자료 없음\)/);
   assert.match(missing, /<input[^>]+type="date"[^>]+value="2026-08-15"/);
   assert.match(missing, /2026년 8월/);
   assert.doesNotMatch(missing, /사용량이 예측 범위 안에 있습니다/);
@@ -187,7 +187,7 @@ test("missing dates and error-only dates never fall back to a newer normal analy
   assert.match(onlyError, /원격검침 값이 그대로라\(0톤\) 판정하지 않았습니다/);
   assert.match(onlyError, /aria-pressed="true" aria-label="9월 1일 자료 확인"/);
   const noAnalysis = detail("2026-09-01", { ...data, risk: {} });
-  assert.match(noAnalysis, /2026-09-01에는 위험도 분석 결과가 없습니다/);
+  assert.match(noAnalysis, /사용량 20톤은 수집됐지만 이 날의 위험도 판정은 없습니다/);   // 사용량은 있고 판정만 없는 날
   assert.match(noAnalysis, /2026년 9월/);
 });
 

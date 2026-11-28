@@ -1,0 +1,166 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { arisuAlerts, mailResult, testMailChoices } from "../src/summary.js";
+
+// 실증: '발송 완료'로 뜨는데 메일을 받지 못했다는 보고. 화면이 아는 것은 메일 서버가 받아 줬다는 것까지다.
+test("a mail the server accepted is reported as handed over, with who it went to and what to do if it does not arrive", () => {
+  const sent = mailResult({ sent: true, to: ["a@example.com", "b@example.com"] });
+  assert.equal(sent.ok, true);
+  assert.match(sent.message, /메일 서버에 전달했습니다/);
+  assert.match(sent.message, /a@example\.com, b@example\.com/);
+  assert.match(sent.message, /스팸함/);
+  assert.doesNotMatch(sent.message, /보냈습니다/);   // 받았다는 뜻으로 읽히는 말은 쓰지 않는다
+});
+
+test("a failed or partly refused mail shows the server's reason", () => {
+  assert.deepEqual(mailResult({ sent: false, reason: "메일 서버 로그인에 실패해 보내지 못했습니다." }),
+    { ok: false, sent: false, message: "메일 서버 로그인에 실패해 보내지 못했습니다." });
+  const partial = mailResult({ sent: false, to: ["a@example.com"], reason: "일부 담당자에게는 보내지 못했습니다." });
+  assert.equal(partial.sent, true);   // 한 사람에게라도 갔으면 다음 발송 때 다시 묻는다
+  assert.match(partial.message, /일부 담당자에게는 보내지 못했습니다\. 전달한 주소: a@example\.com/);
+  assert.equal(mailResult({}).message, "메일을 보내지 못했습니다.");
+});
+
+// 실증(태릉): 17일 12시 아리수 누수위험 '주의'가 16일 기준 업무 요약에는 없었다.
+test("the summary lists meters whose Arisu card shows a leak warning or a meter fault, with the card's own time", () => {
+  const card = (changes) => ({ leak_status: "안전", meter_status: null, realtime_usage: 3, updated_at: "2026-11-17 00:00",
+    collected_at: "2026-11-17T12:00:05+09:00", readings: [{ date: "2026-11-16", measured_at: "2026-11-17 00:00", status: "정상" }], ...changes });
+  const arisu = { a: card({ leak_status: "주의" }), b: card({}), c: card({ leak_status: "경고" }),
+    d: card({ leak_status: null, meter_status: "계량기 장애로 인해 원격검침 정보를 제공할 수 없습니다." }) };
+  const stations = { a: { 역명: "사가정역7" }, b: { 역명: "면목역7" }, c: { 역명: "태릉입구역6" }, d: { 역명: "먹골역7" } };
+  const items = arisuAlerts(arisu, stations);
+  assert.deepEqual(items.map((item) => [item.meterId, item.name, item.leak.text, item.leak.tone]),
+    [["c", "태릉입구역 6호선", "경고", "alert"], ["a", "사가정역 7호선", "주의", "warn"], ["d", "먹골역 7호선", "—", "unknown"]]);
+  assert.equal(items[0].time, "11/17 00:00 기준, 11/17 12:00 확인");
+  assert.equal(items[2].meter.tone, "alert");
+  assert.deepEqual(arisuAlerts(undefined, stations), []);
+  // 그날 사용분이 진행 중인 카드는 기준 시각 대신 진행 중인 날을 적는다
+  const inProgress = arisuAlerts({ a: card({ leak_status: "주의", updated_at: "2026-11-18 00:00" }) }, stations);
+  assert.equal(inProgress[0].time, "11/17 진행 중, 11/17 12:00 확인");
+});
+
+// ---- 실증에서 나온 작은 화면 보완 ----
+import { noVerdictText } from "../src/pages/Detail/data.js";
+import { billedMonthRange, officeLines, periodPreset } from "../src/pages/statisticsData.js";
+
+// 광화문: 자료 없는 날짜를 누를 수 없어 자료 없음·분석 대기 안내를 볼 수 없었다. 세 상태를 문구로 가른다.
+test("a day without a verdict says whether usage is missing, collected but unjudged, or not judged yet", () => {
+  const usage = [{ date: "2026-11-10", value: 0 }, { date: "2026-11-17", value: 12.5 }];
+  assert.match(noVerdictText("2026-11-09", usage, "2026-11-16"), /수집된 사용량이 없어.*자료 없음/);
+  assert.match(noVerdictText("2026-11-10", usage, "2026-11-16"), /사용량 0톤은 수집됐지만/);   // 0톤도 수집된 값이다
+  assert.match(noVerdictText("2026-11-17", usage, "2026-11-16"), /사용량 12\.5톤.*분석 대기/);
+  assert.match(noVerdictText("2026-11-18", usage, "2026-11-16"), /아직 수집·판정 전.*분석 대기/);
+});
+
+// 종로: 사업소를 골라도 호선이 1~8 전부 나왔다.
+test("line choices follow the meters of the chosen office", () => {
+  const meters = [{ office_id: "종로", line: "1" }, { office_id: "종로", line: "3" }, { office_id: "종로", line: "1" },
+    { office_id: "태릉", line: "7" }, { office_id: "태릉", line: "6", deleted_at: "2026-01-01" }, { office_id: "태릉", line: "" }];
+  assert.deepEqual(officeLines(meters, "종로"), ["1", "3"]);
+  assert.deepEqual(officeLines(meters, "태릉"), ["7"]);
+  assert.deepEqual(officeLines(meters, ""), ["1", "3", "7"]);
+});
+
+// 화곡: 조회기간을 최근 달부터 고르고 싶다.
+test("period shortcuts start at the first day of a recent month", () => {
+  assert.deepEqual(periodPreset(1, "2026-11-28"), { start: "2026-11-01", end: "2026-11-28" });
+  assert.deepEqual(periodPreset(3, "2026-01-15"), { start: "2025-11-01", end: "2026-01-15" });
+  assert.deepEqual(periodPreset("year", "2026-11-28"), { start: "2026-01-01", end: "2026-11-28" });
+});
+
+// 태릉: 통계의 요금 합계가 어느 청구월의 것인지 화면에 없다.
+test("the billed-month range names the first and last months that have a bill", () => {
+  const rows = [{ month: "2026-08", bill_count: 0 }, { month: "2026-09", bill_count: 2 }, { month: "2026-11", bill_count: 1 }, { month: "2026-12", bill_count: 0 }];
+  assert.deepEqual(billedMonthRange(rows), { first: "2026-09", last: "2026-11" });
+  assert.equal(billedMonthRange([{ month: "2026-08", bill_count: 0 }]), null);
+});
+
+// 화면 조각을 실제로 그려 확인한다(상세 화면 테스트와 같은 방식).
+async function rendering(run) {
+  const { createServer } = await import("vite");
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const server = await createServer({ server: { middlewareMode: true, ws: false, watch: null }, appType: "custom" });
+  try { await run(async (path, props) => renderToStaticMarkup(createElement((await server.ssrLoadModule(path)).default, props))); }
+  finally { await server.close(); }
+}
+
+test("calendar days without a verdict can be opened up to today, the unplaced-station list says when it is empty", async () => {
+  await rendering(async (render) => {
+    const calendar = await render("/src/pages/Detail/RiskCalendar.jsx", { days: [{ date: "2026-11-10", severity: "정상" }], selected: "2026-11-10", onSelect() {}, today: "2026-11-12" });
+    assert.match(calendar, /class="dt-cal-day is-empty" aria-pressed="false" aria-label="11월 11일 판정 없음"/);   // 누를 수 있다
+    assert.match(calendar, /disabled="" aria-pressed="false" aria-label="11월 13일 판정 없음"/);   // 아직 오지 않은 날은 막는다
+    const station = { id: "m1", stationId: "s1", name: "가역", risk: "ok", dataMode: "daily", lines: ["1"] };
+    const placed = await render("/src/pages/Dashboard/components/MapPanel.jsx", { stationMap: new Map([["m1", station]]), locations: { s1: { x: 10, y: 10 } } });
+    assert.match(placed, /노선도에 위치가 없는 역은 없습니다/);
+    const unplaced = await render("/src/pages/Dashboard/components/MapPanel.jsx", { stationMap: new Map([["m1", station]]), locations: {} });
+    assert.match(unplaced, /노선도에 위치가 없는 역 1개/);
+    assert.doesNotMatch(unplaced, /위치가 없는 역은 없습니다/);
+  });
+});
+
+import { monthlyChanges, partialMonths, sumFields } from "../src/pages/statisticsData.js";
+
+// 광화문: 통계에서 월별 사용량·요금의 전월·전년 동기 대비 증감률을 보고 싶다.
+test("monthly changes compare with the previous month and the same month a year before, and stay blank without a usable base", () => {
+  const changes = monthlyChanges(["2025-11", "2026-09", "2026-10", "2026-11"], [100, 0, 50, 120]);
+  assert.deepEqual(changes.map((c) => [c.month, c.mom, c.yoy]),
+    [["2025-11", null, null], ["2026-09", null, null], ["2026-10", null, null], ["2026-11", 140, 20]]);   // 10월의 전월(9월)은 0이라 비율이 없다
+  assert.equal(monthlyChanges(["2026-01", "2026-02"], [null, 10])[1].mom, null);
+  assert.equal(monthlyChanges(["2025-12", "2026-01"], [3, 2])[1].mom, -33.3);   // 해를 넘는 전월
+});
+
+// 성산: 외부망에서는 Excel을 쓸 수 없어 고른 값의 합계를 화면에서 봐야 한다.
+test("sums of chosen rows skip blanks and stay blank when nothing has a value", () => {
+  const rows = [{ usage_ton: 1.5, billed_won: 1000 }, { usage_ton: null, billed_won: 2500 }, { usage_ton: 2, billed_won: null }];
+  assert.deepEqual(sumFields(rows, ["usage_ton", "billed_won", "bill_count"]), { usage_ton: 3.5, billed_won: 3500, bill_count: null });
+});
+
+// 조회 기간이 달 중간에서 끊긴 달(대개 진행 중인 이번 달)은 일부만 더한 값이라, 그 달의 증감률도 그 달을 기준으로 한 증감률도 내지 않는다.
+test("a month only partly inside the queried period is never compared", () => {
+  const cut = monthlyChanges(["2026-09", "2026-10", "2026-11"], [90, 100, 50], new Set(["2026-11"]));
+  assert.deepEqual(cut.map((c) => [c.mom, c.partial]), [[null, false], [11.1, false], [null, true]]);
+  assert.equal(monthlyChanges(["2026-10", "2026-11"], [100, 50], new Set(["2026-10"]))[1].mom, null);
+  assert.deepEqual([...partialMonths("2026-10-15", "2026-11-16")], ["2026-10", "2026-11"]);
+  assert.deepEqual([...partialMonths("2026-10-01", "2026-11-30")], []);
+  assert.deepEqual([...partialMonths("2026-02-01", "2026-02-28")], []);
+});
+
+// 서버 관리자가 본인에게 보내는 시험 메일: 알림 메일이 실제로 도착하는지 실험하는 용도라 총괄·사업소 관리자에게는 보이지 않는다.
+test("the account page offers the test mail only to a server admin", async () => {
+  const { createServer } = await import("vite");
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const server = await createServer({ server: { middlewareMode: true, ws: false, watch: null }, appType: "custom" });
+  try {
+    const { PasswordPage } = await server.ssrLoadModule("/src/components/AuthPanels.jsx");
+    const account = (user) => renderToStaticMarkup(createElement(PasswordPage, { user: { name: "홍길동", email: "me@example.com", ...user }, onChanged() {} }));
+    const admin = account({ role: "superadmin", server_admin: true });
+    assert.match(admin, /시험 메일 보내기/);
+    assert.match(admin, /me@example\.com/);
+    assert.doesNotMatch(account({ role: "superadmin", server_admin: false }), /시험 메일/);
+    assert.doesNotMatch(account({ role: "office_admin", server_admin: false }), /시험 메일/);
+    assert.doesNotMatch(account({ role: "superadmin", server_admin: true, must_change_password: true }), /시험 메일/);   // 임시 비밀번호 상태에서는 서버가 거절한다
+  } finally { await server.close(); }
+});
+
+test("the test mail result tells a server admin where to look and what a missing mail means", () => {
+  const sent = mailResult({ sent: true, to: ["me@example.com"] }, "받은편지함과 스팸함을 확인하세요.");
+  assert.equal(sent.message, "메일 서버에 전달했습니다 (받는 주소: me@example.com). 받은편지함과 스팸함을 확인하세요.");
+});
+
+// 시험 메일에서 고를 수 있는 것: 오늘(최신 분석일)의 주의·경고 하나, 또는 이상징후 내용이 없는 기본 시험 문구.
+test("the test mail offers today's caution and alert items first, then the plain test text", () => {
+  const summary = { 기준일: "2026-11-16", items: [
+    { meter_id: "a", 역명: "면목역7", 심각도: "경고", pct: 217, likely_data_error: false },
+    { meter_id: "b", 역명: "종로3가역1", 심각도: "주의", pct: -40, likely_data_error: false },
+    { meter_id: "c", 역명: "사가정역7", 심각도: "자료 확인", pct: null, likely_data_error: true },   // 자료 확인은 알림을 보낼 수 없다
+  ] };
+  assert.deepEqual(testMailChoices(summary), [
+    { value: "a", label: "경고 · 면목역 7호선 (2026-11-16, 예측 대비 +217%)" },
+    { value: "b", label: "주의 · 종로3가역 1호선 (2026-11-16, 예측 대비 -40%)" },
+    { value: "", label: "기본 시험 문구 (이상징후 내용 없이)" },
+  ]);
+  assert.deepEqual(testMailChoices(null), [{ value: "", label: "기본 시험 문구 (이상징후 내용 없이)" }]);
+  assert.deepEqual(testMailChoices({ 기준일: "2026-11-16", items: [] }).map((choice) => choice.value), [""]);
+});

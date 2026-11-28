@@ -176,6 +176,12 @@ class ChatToolsTest(unittest.TestCase):
         self.assertEqual(weeks['previous_week']['total_ton'], 70)
         self.assertEqual(weeks['comparison'], {'complete': True, 'change_ton': 70, 'change_percent': 100,
                                              'change_ton_magnitude': 70, 'change_percent_magnitude': 100, 'change_direction': '증가'})
+        # 직전 7일에도 그 기간을 여는 출처가 있다(실증: 두 기간을 비교한 답의 출처에 최근 기간만 있었다)
+        source = next(s for s in self.tools.sources if s['id'] == weeks['previous_week']['source_id'])
+        self.assertEqual((source['kind'], source['date']), ('history', '2026-10-13'))
+        self.assertIn('2026-10-07~2026-10-13', source['label'])
+        self.assertIn('date=2026-10-13', source['href'])
+        self.assertEqual(self.tools.evidence[source['id']]['total_ton'], 70)
         data['daily']['000000001']['usage'].pop(0)
         incomplete = self.tools.execute('get_station_history', {'line': None, 'station': None, 'meter_ref': ref,
                    'start_date': '2026-10-14', 'end_date': '2026-10-20'})['meters'][0]['statistics']['weeks']

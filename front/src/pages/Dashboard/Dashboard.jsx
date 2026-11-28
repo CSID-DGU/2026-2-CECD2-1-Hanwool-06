@@ -8,7 +8,7 @@ import { EmptyNote, SectionTitle } from "../Detail/ui.jsx";
 import { exportUrl } from "../../api.js";
 import FileLink from "../../components/FileLink.jsx";
 import { exportFilename, exportRange } from "../../exportNames.js";
-import { statisticsPeriod } from "../statisticsData.js";
+import { PERIOD_PRESETS, periodPreset, statisticsPeriod } from "../statisticsData.js";
 import CollectionPanel from "../../components/CollectionPanel.jsx";
 
 export default function Dashboard({ data, collection }) {
@@ -86,8 +86,15 @@ export default function Dashboard({ data, collection }) {
   const exportPanel = <div className="export-panel">
     <div className="export-panel-row">
       <div className="export-period-block">
-        <button type="button" className="text-button export-reset" style={periodActive ? undefined : { visibility: "hidden" }} tabIndex={periodActive ? 0 : -1}
-          aria-hidden={periodActive ? undefined : true} onClick={() => setPeriod({ start: "", end: "" })}>전체 기간</button>
+        {/* 기간 바로가기: 시작일 칸이 가장 오래된 날에서 시작해, 최근 달을 고르려면 달력을 여러 번 넘겨야 했다(실증, 화곡) */}
+        <div className="export-shortcuts">
+          {PERIOD_PRESETS.map(([months, label]) => <button key={label} type="button" className="text-button export-reset" onClick={() => {
+            const preset = periodPreset(months, today);
+            setPeriod({ start: preset.start < earliest ? earliest : preset.start, end: preset.end });
+          }}>{label}</button>)}
+          <button type="button" className="text-button export-reset" style={periodActive ? undefined : { visibility: "hidden" }} tabIndex={periodActive ? 0 : -1}
+            aria-hidden={periodActive ? undefined : true} onClick={() => setPeriod({ start: "", end: "" })}>전체 기간</button>
+        </div>
         <span className="dt-date export-period">기간
           <input type="date" value={periodStart} max={periodEnd} aria-label="조회·내려받기 시작일" onChange={(e) => setPeriod((p) => ({ ...p, start: e.target.value }))} />
           ~<input type="date" value={periodEnd} min={periodStart} aria-label="조회·내려받기 종료일" onChange={(e) => setPeriod((p) => ({ ...p, end: e.target.value }))} />

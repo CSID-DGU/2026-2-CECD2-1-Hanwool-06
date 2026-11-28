@@ -602,14 +602,24 @@ class RiskLabel(StrictModel):
     meter_id: str = Field(min_length=1, max_length=100)
     date: str = Field(pattern=r'^\d{4}-\d{2}-\d{2}$')
     label: str = Field(pattern=r'^(anomaly|normal|unknown)$')   # 이상 발생, 이상 없음, 알 수 없음
+    note: str = Field(default='', max_length=300, pattern=r'^[^\x00-\x1f]*$')   # 비고(선택, 한 줄): 확인한 내용이나 결과를 바꾼 까닭
 
 
 @app.get('/api/risk-labels')
 def risk_labels(meter_id: str, user=Depends(auth.current_user)):
+    """날짜별 현장 확인 결과와 그 변경 이력(history: 남긴 순서대로 결과·비고·사람·시각)."""
     with db.connect() as c:
         get_meter(c, meter_id, user)
-        return {r['date']: dict(r) for r in c.execute(
-            'SELECT l.date,l.label,l.severity,l.updated_at,u.name AS user_name FROM risk_labels l JOIN users u ON u.id=l.user_id WHERE l.meter_id=? ORDER BY l.date', (meter_id,))}
+        rows = {r['date']: dict(r) | {'history': []} for r in c.execute(
+            'SELECT l.date,l.label,l.severity,l.note,l.updated_at,u.name AS user_name FROM risk_labels l JOIN users u ON u.id=l.user_id WHERE l.meter_id=? ORDER BY l.date', (meter_id,))}
+        prefix = meter_id + ':'
+        for r in c.execute("SELECT a.target,a.details,a.created_at,u.name FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id "
+                           "WHERE a.action='risk_label' AND substr(a.target,1,?)=? ORDER BY a.id", (len(prefix), prefix)):
+            row = rows.get(r['target'][len(prefix):])
+            if row:
+                details = json.loads(r['details'])
+                row['history'].append({'label': details.get('label'), 'note': details.get('note', ''), 'user_name': r['name'], 'at': r['created_at']})
+        return rows
 
 
 @app.post('/api/risk-labels')
@@ -618,13 +628,13 @@ def save_risk_label(body: RiskLabel, user=Depends(auth.current_user)):
     _, date, item = analysis_input(body, user)
     if item['심각도'] not in ('주의', '경고'):
         raise HTTPException(422, '주의·경고로 판정한 날에만 확인 결과를 남길 수 있습니다.')
-    now = db.now()
+    now, note = db.now(), body.note.strip()
     with db.connect() as c:
-        c.execute('INSERT INTO risk_labels(meter_id,date,label,severity,user_id,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(meter_id,date) DO UPDATE '
-                  'SET label=excluded.label,severity=excluded.severity,user_id=excluded.user_id,updated_at=excluded.updated_at',
-                  (body.meter_id, date, body.label, item['심각도'], user['id'], now))
-        db.audit(c, user['id'], 'risk_label', f'{body.meter_id}:{date}', {'label': body.label})
-    return {'date': date, 'label': body.label, 'severity': item['심각도'], 'updated_at': now, 'user_name': user['name']}
+        c.execute('INSERT INTO risk_labels(meter_id,date,label,severity,note,user_id,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(meter_id,date) DO UPDATE '
+                  'SET label=excluded.label,severity=excluded.severity,note=excluded.note,user_id=excluded.user_id,updated_at=excluded.updated_at',
+                  (body.meter_id, date, body.label, item['심각도'], note, user['id'], now))
+        db.audit(c, user['id'], 'risk_label', f'{body.meter_id}:{date}', {'label': body.label, 'note': note})
+    return {'date': date, 'label': body.label, 'severity': item['심각도'], 'note': note, 'updated_at': now, 'user_name': user['name']}
 
 
 def report_text(value, label):
@@ -692,6 +702,12 @@ def read_report(report_id: int, user=Depends(auth.current_user)):
     return {'ok': True}
 
 
+def alert_mail(item, note=''):
+    """이상 알림 메일의 제목과 본문. 서버 관리자의 시험 메일도 같은 것을 쓴다(note: 시험 메일 표시 문단)."""
+    name = catalog.with_line(item['역명'])
+    return f"[{item['심각도']}] {name} 수도 사용량 확인 ({item['날짜']})", mailer.build_alert_html(item | {'역명': name}, note)
+
+
 @app.post('/api/alert')
 def alert(body: Analyze, user=Depends(auth.current_user)):
     meter, _, item = analysis_input(body, user)
@@ -706,11 +722,38 @@ def alert(body: Analyze, user=Depends(auth.current_user)):
         if attempts_last_hour(c, user['id'], 'alert_attempt') >= 30:
             raise HTTPException(429, '이상 알림은 계정당 한 시간에 30회까지 발송할 수 있습니다.')
         db.audit(c, user['id'], 'alert_attempt', body.meter_id + ':' + item['날짜'])
-    name = catalog.with_line(item['역명'])
-    result = mailer.send_mail(f"[{item['심각도']}] {name} 수도 사용량 확인 ({item['날짜']})", mailer.build_alert_html(item | {'역명': name}), ','.join(recipients))
+    result = mailer.send_mail(*alert_mail(item), ','.join(recipients))
     with db.connect() as c:
-        db.audit(c, user['id'], 'alert_sent' if result['sent'] else 'alert_failed', body.meter_id + ':' + item['날짜'])
+        # 수신함과 대조할 수 있게 누구에게 보냈는지(to), 메일 서버가 누구 것을 받았는지(accepted), 실패한 이유를 남긴다.
+        db.audit(c, user['id'], 'alert_sent' if result['sent'] else 'alert_failed', body.meter_id + ':' + item['날짜'],
+                 {'to': recipients, 'accepted': result.get('to', [])} | ({'reason': result['reason']} if result.get('reason') else {}))
     return {**result, 'item': item}
+
+
+@app.post('/api/mail-test')
+def mail_test(body: Analyze | None = None, user=Depends(auth.current_user)):
+    """서버 관리자가 본인 계정 주소로 보내는 시험 메일. 알림 메일과 같은 경로로 보내 실제로 도착하는지 실험한다.
+
+    계량기와 날짜를 주면 그 주의·경고의 알림 메일과 같은 내용을, 주지 않으면 기본 시험 문구를 보낸다.
+    받는 사람은 요청에서 받지 않으며 담당자에게는 가지 않는다. 총괄·사업소 관리자는 쓰지 못한다."""
+    if not user['server_admin']:
+        raise HTTPException(403, '시험 메일은 서버 관리자만 보낼 수 있습니다.')
+    with db.connect() as c:
+        if attempts_last_hour(c, user['id'], 'mail_test') >= 10:
+            raise HTTPException(429, '시험 메일은 계정당 한 시간에 10회까지 보낼 수 있습니다.')
+    if body:
+        _, _, item = analysis_input(body, user)
+        if item['심각도'] not in ('주의', '경고'):
+            raise HTTPException(422, '주의·경고 항목만 시험 메일로 보낼 수 있습니다.')
+        subject, html = alert_mail(item, '서버 관리자가 메일 도착을 확인하려고 본인에게 보낸 시험 메일입니다. 담당자에게는 보내지 않았습니다.')
+        subject, target = '[시험] ' + subject, body.meter_id + ':' + item['날짜']
+    else:
+        sent_at = datetime.now(collection.KST).strftime('%Y-%m-%d %H:%M')
+        subject, html, target = f'[시험] 물샘이 메일 발송 확인 ({sent_at})', mailer.build_test_html(sent_at), ''
+    result = mailer.send_mail(subject, html, user['email'])
+    with db.connect() as c:
+        db.audit(c, user['id'], 'mail_test', target, {'to': [user['email']], 'accepted': result.get('to', [])} | ({'reason': result['reason']} if result.get('reason') else {}))
+    return result
 
 
 def mark_download(response: Response, token: str | None, state: str = '1') -> Response:

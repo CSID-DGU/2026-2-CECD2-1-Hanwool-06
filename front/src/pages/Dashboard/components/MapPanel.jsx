@@ -104,7 +104,9 @@ export default function MapPanel({ stationMap, locations, billingOnly = false, c
           </button>))}
     </div>
     <p className="map-legend-help">{billingOnly ? "숫자는 그 역의 계량기 수입니다(숫자가 없으면 1개). 역을 누르면 그 역의 계량기와 최근 청구 내역을 볼 수 있습니다." : "범례를 누르면 그 위험도만 보입니다. 역을 누르면 그 역의 계량기를 볼 수 있습니다."}</p>
-    {unplaced.length > 0 && <details className="map-unplaced"><summary>노선도에 위치가 없는 역 {unplaced.length}개</summary><ul>{unplaced.map((station) => <li key={station.id}><button type="button" className="text-button" onClick={() => setSelected(station.id)}>{station.name} ({station.meters.length}개)</button></li>)}</ul></details>}
+    {/* 위치 없는 역이 없을 때도 그렇다고 알린다(실증, 종로: 목록이 안 보여 기능이 없는 줄 알았다) */}
+    {unplaced.length > 0 ? <details className="map-unplaced"><summary>노선도에 위치가 없는 역 {unplaced.length}개</summary><ul>{unplaced.map((station) => <li key={station.id}><button type="button" className="text-button" onClick={() => setSelected(station.id)}>{station.name} ({station.meters.length}개)</button></li>)}</ul></details>
+      : groups.length > 0 && <p className="map-legend-help">노선도에 위치가 없는 역은 없습니다. 위치가 없는 역이 생기면 여기에 목록으로 나옵니다.</p>}
     <p className="map-source">노선도 출처: 서울교통공사</p>
   </section>
   <aside className="side-panel">

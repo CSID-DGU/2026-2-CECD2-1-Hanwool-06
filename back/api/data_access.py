@@ -1,4 +1,5 @@
 """Use the same private snapshot and registry as the dashboard, scoped before analysis."""
+import math
 from datetime import date as Date, timedelta
 from functools import lru_cache
 from statistics import median
@@ -41,7 +42,8 @@ def item_from_row(meter, row):
     return {'meter_id': meter['id'], '고객번호': meter['customer_number'], '역명': meter['display_name'],
             '날짜': row['date'], '심각도': '자료 확인' if data_error else row.get('severity') or '미분석', '방향': row.get('dir') or '',
             'predicted_ton': pred, 'actual_ton': actual, 'error_ton': error, 'deviation_score': z,
-            'pct': round(error / pred * 100) if pred and error is not None else None,
+            # 역 상세 화면(자바스크립트 Math.round)과 같게 .5는 위로 올린다. 파이썬 round는 짝수 쪽으로 간다.
+            'pct': math.floor(error / pred * 100 + .5) if pred and error is not None else None,
             'likely_data_error': data_error,
             # 자료 확인의 이유(예: 원격검침 값이 그대로인 날). 모델 판정 행에는 없다.
             'reason': row.get('reason') or '', 'since': row.get('since'), 'days': row.get('days'), 'usual': row.get('usual'),

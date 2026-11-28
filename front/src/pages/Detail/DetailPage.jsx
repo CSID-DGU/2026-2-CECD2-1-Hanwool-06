@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { buildStations, CONTRACT_NOTE, CONTRACT_TAG, latestDate, kdate, ton, won, detailHref, isDetailDate, signedPct, CHART_COLORS, SEVERITY_TONE, RISK_LABELS, arisuNow } from "./data.js";
+import { buildStations, CONTRACT_NOTE, CONTRACT_TAG, latestDate, kdate, ton, won, detailHref, isDetailDate, signedPct, CHART_COLORS, SEVERITY_TONE, RISK_LABELS, arisuNow, noVerdictText } from "./data.js";
 import { Card, EmptyNote, Stat } from "./ui";
 import LineChart from "./LineChart";
 import RiskCalendar from "./RiskCalendar";
@@ -60,7 +60,7 @@ export default function DetailPage({ data, hash, collection }) {
         ? <DailyPanel key={`daily-${line.meterId}-${requestedDate}`} usage={line.daily} ridership={line.ridership} latest={latest} requestedDate={requestedDate} />
         : <Card title="일일 사용량"><EmptyNote>아직 수집된 일일 사용량이 없습니다. 첫 자료가 들어오면 여기에 표시됩니다.</EmptyNote></Card>}
       {/* 같은 줄의 두 카드는 key가 서로 달라야 한다. 같으면 계량기를 바꿀 때 지난 카드가 남아 쌓인다. */}
-      {(line.dataMode === "daily" || requestedDate) && (line.riskDays.length || requestedDate ? <RiskPanel key={`risk-${line.meterId}-${requestedDate}`} line={line} requestedDate={requestedDate} readings={arisu?.readings} latestRisk={data.status?.latest_risk} /> : <Card title="위험도"><EmptyNote>{line.historyShort ? "분석 대기(학습 데이터 부족): 모델이 배울 과거 자료가 90일에 못 미쳐 아직 판정하지 않습니다." : "아직 위험도 분석 결과가 없습니다."}</EmptyNote></Card>)}
+      {(line.dataMode === "daily" || requestedDate) && (line.riskDays.length || requestedDate ? <RiskPanel key={`risk-${line.meterId}-${requestedDate}`} line={line} requestedDate={requestedDate} readings={arisu?.readings} latestRisk={data.status?.latest_risk} today={data.status?.today} /> : <Card title="위험도"><EmptyNote>{line.historyShort ? "분석 대기(학습 데이터 부족): 모델이 배울 과거 자료가 90일에 못 미쳐 아직 판정하지 않습니다." : "아직 위험도 분석 결과가 없습니다."}</EmptyNote></Card>)}
     </div>}
     <Card title="청구서">
       <Bill key={line.meterId} station={viewStation} line={line} />
@@ -123,7 +123,7 @@ function ArisuCard({ arisu }) {
 }
 
 // 위험도: 달력에서 고른 날(처음에는 마지막 판정일)의 수치를 보여 준다.
-function RiskPanel({ line, requestedDate, readings = [], latestRisk }) {
+function RiskPanel({ line, requestedDate, readings = [], latestRisk, today }) {
   const days = line.riskDays;
   const [selected, setSelected] = useState(requestedDate || days.at(-1)?.date || "");
   const [labels, setLabels] = useState({});
@@ -158,30 +158,38 @@ function RiskPanel({ line, requestedDate, readings = [], latestRisk }) {
         <Stat label="예측 대비" value={signedPct(day.pct, "비율 없음")} />
       </dl>
       {!isStatic && (day.severity === "주의" || day.severity === "경고") && <RiskLabel key={day.date} meterId={line.meterId} date={day.date} saved={labels[day.date]} loadError={labelError}
-        onSaved={(saved) => setLabels((current) => ({ ...current, [saved.date]: saved }))} />}
-      </> : <EmptyNote>{latestRisk && selected > latestRisk ? "아직 판정 전입니다." : `${selected}에는 위험도 분석 결과가 없습니다.`}</EmptyNote>}
+        onSaved={(saved) => setLabels((current) => ({ ...current, [saved.date]: { ...saved, history: [...(current[saved.date]?.history || []),
+          { label: saved.label, note: saved.note, user_name: saved.user_name, at: saved.updated_at }] } }))} />}
+      </> : <EmptyNote>{noVerdictText(selected, line.daily, latestRisk)}</EmptyNote>}
       {reading?.status && reading.status !== "정상" && <p className="dt-risk-reading">계량기 상태: {reading.status}</p>}
-      <RiskCalendar days={days} readings={readings} labels={labels} selected={selected} onSelect={setSelected} />
+      <RiskCalendar days={days} readings={readings} labels={labels} selected={selected} onSelect={setSelected} today={today} />
       <p className="form-hint">위험도는 매일 08시 수집이 끝나면 전날 사용량으로 판정합니다.</p>
     </Card>
   );
 }
 
 // 주의·경고 날이 실제로 상수도 이상이었는지 사람이 남긴다. 나중에 모델을 고칠 때 쓸 정답 자료다.
+// 비고(선택)에는 확인한 내용이나 결과를 바꾼 까닭을 적고, 결과를 누르면 함께 저장된다. 바꾼 이력은 접어서 보여 준다(실증, 당산).
 function RiskLabel({ meterId, date, saved, loadError, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [note, setNote] = useState(saved?.note || "");
+  useEffect(() => { setNote(saved?.note || ""); }, [saved?.note, saved?.updated_at]);
   async function choose(label) {
     setBusy(true); setError("");
-    try { onSaved(await saveRiskLabel({ meter_id: meterId, date, label })); }
+    try { onSaved(await saveRiskLabel({ meter_id: meterId, date, label, note: note.trim() })); }
     catch (e) { setError(e.message); }
     finally { setBusy(false); }
   }
+  const history = saved?.history || [];
   return <div className="dt-risk-label">
     <p id="risk-label-title">실제로 상수도에 이상이 있었나요?</p>
+    <label className="dt-risk-note">비고 (선택)<input type="text" maxLength={300} value={note} disabled={busy} onChange={(e) => setNote(e.target.value)} placeholder="확인한 내용이나 결과를 바꾼 까닭" /></label>
     <div role="group" aria-labelledby="risk-label-title">{Object.entries(RISK_LABELS).map(([value, text]) =>
       <button key={value} type="button" className="secondary-button" aria-pressed={saved?.label === value} disabled={busy} onClick={() => choose(value)}>{text}</button>)}</div>
-    {saved && <small>{saved.user_name} · {collectionTime(saved.updated_at)}에 남김</small>}
+    <small>{saved ? `${saved.user_name} · ${collectionTime(saved.updated_at)}에 남김${saved.note ? ` · 비고: ${saved.note}` : ""}` : "비고를 적었다면 결과를 누를 때 함께 저장됩니다."}</small>
+    {history.length > 1 && <details className="dt-risk-history"><summary>바꾼 이력 {history.length}건</summary><ol>{history.map((h, i) =>
+      <li key={i}>{collectionTime(h.at)} {h.user_name || "삭제된 사용자"}: {RISK_LABELS[h.label] || h.label}{h.note ? ` · ${h.note}` : ""}</li>)}</ol></details>}
     {(error || loadError) && <p className="form-error" role="alert">{error || `확인 결과를 불러오지 못했습니다. ${loadError}`}</p>}
   </div>;
 }

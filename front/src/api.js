@@ -129,6 +129,9 @@ export const getSummary = (date) => request(`/summary?${new URLSearchParams(date
 export const getChatStatus = (signal) => request("/chat/status", { signal });
 export const analyzeCause = (meter_id, date) => request("/analyze", { method: "POST", body: { meter_id, date } });
 export const sendAlert = (meter_id, date) => request("/alert", { method: "POST", body: { meter_id, date } });
+// 서버 관리자가 본인 계정 주소로 보내는 시험 메일(받는 사람은 서버가 정한다).
+// 계량기와 날짜를 주면 그 주의·경고의 알림과 같은 내용을, 주지 않으면 기본 시험 문구를 보낸다.
+export const sendTestMail = (meter_id, date) => request("/mail-test", { method: "POST", ...(meter_id ? { body: { meter_id, date } } : {}) });
 export const getRiskLabels = (meterId) => request(`/risk-labels?meter_id=${encodeURIComponent(meterId)}`);
 export const saveRiskLabel = (body) => request("/risk-labels", { method: "POST", body });
 export const getReports = () => request("/reports");

@@ -69,6 +69,15 @@ export function buildRisk(arr = []) {
   };
 }
 
+// 위험도 판정이 없는 날을 눌렀을 때의 안내. 자료 없음(사용량 미수집), 0톤을 포함해 사용량은 있는데 판정이 없는 날,
+// 최신 분석일 뒤라 아직 판정 전인 날(분석 대기)을 가른다. usage: 그 계량기의 일일 사용량, latestRisk: 최신 분석일.
+export function noVerdictText(date, usage = [], latestRisk = "") {
+  const point = (usage || []).find((p) => p.date === date);
+  const waiting = Boolean(latestRisk) && date > latestRisk;
+  if (point) return waiting ? `사용량 ${ton(point.value)}톤은 수집됐고 위험도는 아직 판정 전입니다(분석 대기).` : `사용량 ${ton(point.value)}톤은 수집됐지만 이 날의 위험도 판정은 없습니다.`;
+  return waiting ? "아직 수집·판정 전인 날짜입니다(분석 대기)." : "이 날짜에는 수집된 사용량이 없어 위험도를 판정하지 않았습니다(자료 없음).";
+}
+
 // 달력 한 달치 칸. 일요일 시작이라 1일 앞은 빈칸(null)이고, 판정이 없는 날은 severity 가 없다.
 export function monthCells(ym, days = []) {
   const [year, month] = ym.split("-").map(Number);

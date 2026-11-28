@@ -55,6 +55,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY,actor_id INTEGER REFERENCES users(id),
           action TEXT NOT NULL,target TEXT NOT NULL,details TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS audit_actor_action_time ON audit_log(actor_id,action,created_at);
+        CREATE INDEX IF NOT EXISTS audit_action_target ON audit_log(action,target);
         CREATE TABLE IF NOT EXISTS chat_conversations(
           id TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),
           scope_fingerprint TEXT NOT NULL,context TEXT NOT NULL DEFAULT '{}',messages TEXT NOT NULL DEFAULT '[]',
@@ -87,6 +88,9 @@ def init_db():
         # 서버 관리자: role은 superadmin 그대로 두고 표시만 더한다. 서버 터미널(manage server-admin)에서만 바뀐다.
         if 'server_admin' not in {r['name'] for r in c.execute('PRAGMA table_info(users)')}:
             c.execute('ALTER TABLE users ADD COLUMN server_admin INTEGER NOT NULL DEFAULT 0')
+        # 현장 확인 결과의 비고(확인한 내용이나 바꾼 까닭). 바꾼 이력은 audit_log의 risk_label 기록에 남는다.
+        if 'note' not in {r['name'] for r in c.execute('PRAGMA table_info(risk_labels)')}:
+            c.execute("ALTER TABLE risk_labels ADD COLUMN note TEXT NOT NULL DEFAULT ''")
         if 'retryable' not in {r['name'] for r in c.execute('PRAGMA table_info(collection_items)')}:
             c.execute('ALTER TABLE collection_items ADD COLUMN retryable INTEGER NOT NULL DEFAULT 0')
         if 'notice_number' not in {r['name'] for r in c.execute('PRAGMA table_info(bills)')}:

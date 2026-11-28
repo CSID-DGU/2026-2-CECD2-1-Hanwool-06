@@ -20,6 +20,60 @@ export function collectedRange(data) {
   return lasts.length ? { first: firsts[0] || null, last: lasts.at(-1) } : null;
 }
 
+// 고른 사업소의 계량기에 실제로 있는 호선(사업소를 고르지 않으면 전체). 삭제된 계량기와 호선이 없는 계량기는 뺀다.
+// 실증(종로): 사업소를 골라도 호선 선택지가 1~8호선 전부였다.
+export function officeLines(meters = [], officeId = "") {
+  return [...new Set(meters.filter((m) => !m.deleted_at && m.line && (!officeId || String(m.office_id) === String(officeId))).map((m) => String(m.line)))]
+    .sort((a, b) => Number(a) - Number(b));
+}
+
+// 기간 바로가기: 끝날이 든 달의 1일부터(months=1), 그 달을 포함한 최근 N개월의 1일부터, 그해 1월 1일부터("year").
+// 실증(화곡): 조회기간을 가장 오래된 날이 아니라 최근 달부터 고르고 싶다.
+export function periodPreset(months, end) {
+  const [year, month] = end.split("-").map(Number);
+  const first = months === "year" ? new Date(Date.UTC(year, 0, 1)) : new Date(Date.UTC(year, month - months, 1));
+  return { start: first.toISOString().slice(0, 10), end };
+}
+export const PERIOD_PRESETS = [[1, "이번 달"], [3, "최근 3개월"], [13, "최근 13개월"], ["year", "올해"]];
+
+// 달별 합계의 전월·전년 같은 달 대비 증감률(%, 소수 첫째 자리). 비교할 달이 목록에 없거나 그 값이 0·빈 값이면 null.
+// months: "YYYY-MM" 목록, values: 같은 순서의 합계, partial: 조회 기간이 달 중간에서 끊겨 일부만 더한 달(비교하지도, 기준으로 쓰지도 않는다).
+// 실증(광화문): 월별 사용량·요금의 증감률을 보고 싶다.
+export function monthlyChanges(months, values, partial = new Set()) {
+  const byMonth = new Map(months.map((month, i) => [month, values[i]]));
+  const shift = (ym, delta) => {
+    const [year, month] = ym.split("-").map(Number);
+    return new Date(Date.UTC(year, month - 1 + delta, 1)).toISOString().slice(0, 7);
+  };
+  const rate = (month, delta) => {
+    const base = shift(month, delta), now = byMonth.get(month), before = byMonth.get(base);
+    if (partial.has(month) || partial.has(base) || !Number.isFinite(now) || !Number.isFinite(before) || before === 0) return null;
+    return Math.round(((now - before) / before) * 1000) / 10;
+  };
+  return months.map((month, i) => ({ month, value: values[i], mom: rate(month, -1), yoy: rate(month, -12), partial: partial.has(month) }));
+}
+
+// 조회 기간이 달 중간에서 시작하거나 끝나 일부만 들어간 달. 일 단위로 더하는 값(일일 사용량)의 증감률에서 뺀다.
+export function partialMonths(start, end) {
+  const [year, month] = end.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  return new Set([start.slice(8) !== "01" && start.slice(0, 7), end !== lastDay && end.slice(0, 7)].filter(Boolean));
+}
+
+// 고른 행의 항목별 합계. 값이 없는 칸은 빼고, 모두 없으면 null. 실증(성산): 외부망에서는 Excel 없이 화면에서 합계를 봐야 한다.
+export function sumFields(rows, fields) {
+  return Object.fromEntries(fields.map((field) => {
+    const values = rows.map((row) => row[field]).filter(Number.isFinite);
+    return [field, values.length ? values.reduce((a, b) => a + b, 0) : null];
+  }));
+}
+
+// 요금 합계에 들어간 청구월의 범위(청구서가 있는 첫 달과 마지막 달). 청구서가 없으면 null.
+export function billedMonthRange(rows = []) {
+  const months = rows.filter((r) => r.bill_count > 0).map((r) => r.month).sort();
+  return months.length ? { first: months[0], last: months.at(-1) } : null;
+}
+
 // 요금 그래프의 y축 숫자를 억·만 단위로 짧게 쓴다. 긴 금액 때문에 숫자 칸이 넓어져 x축이 짧아지지 않게 한다.
 // 눈금마다 알맞은 단위를 쓴다: 1억 이상은 소수 한 자리(14.9억), 1만 이상은 정수(8,000만), 그 아래는 원 그대로.
 // LineChart와 같은 눈금(위·가운데·아래, 반올림한 값)이 서로 다른 글자가 될 때까지만 소수점을 늘린다.

@@ -1,6 +1,12 @@
 /* 업무 요약 대화상자 */
 .ag-body { max-height: 65vh; padding: 16px 20px; overflow-y: auto; }
 .ag-lead { margin: 0 0 12px; }
+.ag-date { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 12px 20px 0; }
+.ag-body > .form-hint { margin-top: 10px; }
+.ag-arisu { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.ag-arisu h3 { margin: 0 0 4px; font-size: 14px; }
+.ag-arisu .ag-list { margin-top: 10px; }
+.ag-arisu small { color: var(--mute); font-size: 12px; }
 .ag-list { margin: 0; padding: 0; list-style: none; }
 .ag-item { padding: 12px 0; border-top: 1px solid var(--rule-soft); }
 .ag-item:first-child { border-top-color: var(--rule); }

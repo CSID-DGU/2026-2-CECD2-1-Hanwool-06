@@ -118,7 +118,7 @@ export default function App() {
     <SiteFooter />
     {!isStatic && !session.must_change_password && <AgentChat key={session.id} />}
     {/* key가 AgentChat과 겹치면 React가 둘을 섞어 대화창이 깨진다. */}
-    {!session.must_change_password && <SummaryPopup key={`summary-${session.id}`} open={summaryOpen} date={data?.status?.reference_date} onClose={() => setSummaryOpen(false)} />}
+    {!session.must_change_password && <SummaryPopup key={`summary-${session.id}`} open={summaryOpen} date={data?.status?.reference_date} arisu={data?.arisu} stations={data?.stations} onClose={() => setSummaryOpen(false)} />}
     {reportOpen && !session.must_change_password && <ReportPanel user={session} reports={reports} onClose={() => setReportOpen(false)} />}
   </>;
 }

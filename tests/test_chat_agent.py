@@ -3,6 +3,7 @@ import copy
 import json
 import time
 import unittest
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -123,7 +124,8 @@ class ChatAgentTest(unittest.TestCase):
     def test_no_tool_evidence_or_forged_citation_never_becomes_factual_answer(self):
         self.responses = [response(route()), response(answer())]
         result = self.run_agent()
-        self.assertEqual(result['answer'], chat_agent.NO_EVIDENCE)
+        self.assertEqual(result['answer'], chat_agent._no_evidence(chat_agent.Route(**route())))
+        self.assertEqual(result['sources'], [])
         for invalid in (answer(source_ids=['made-up']), answer(answer='실측 사용량은 999톤입니다.'),
                         answer(answer='정상입니다.'), answer(answer='https://invented.example.com 자료입니다.'),
                         answer(answer='[자료](javascript:alert) 링크입니다.'), answer(answer='2026-08-08 자료입니다.')):
@@ -481,6 +483,157 @@ class ChatAgentTest(unittest.TestCase):
                      {'start_date': '2026-08-01', 'end_date': '2026-08-31', 'severity': 'critical'}):
             with self.assertRaises(ValueError):
                 chat_agent._arguments(schema, json.dumps(args))
+
+    # ---- 2026-11 현장 실증에서 나온 후속 질문·기간 해석 문제 ----
+
+    def history_kit(self):
+        """10월 한 달 조회: 가장 많이 쓴 날은 10-01이고, 조회 도구는 기준일을 기간의 끝날로 남긴다."""
+        self.kit.sources[0].update(kind='query', label='2026-10-01~2026-10-31 사용량 집계', date='2026-10-31')
+        self.kit.evidence['s1'] = {'station': '동부역', 'start_date': '2026-10-01', 'end_date': '2026-10-31',
+                                   'maximum_observation': {'date': '2026-10-01', 'actual_ton': 90.0}, 'coverage': {}}
+        self.kit.execute = Mock(return_value={'summary': self.kit.evidence['s1'] | {'source_id': 's1'}})
+        self.kit.context['date'] = '2026-10-31'
+        return [response(route(intent='TREND_ANALYSIS', date=None, start_date='2026-10-01', end_date='2026-10-31')),
+                response(output=[tool('get_station_history', {'station': '동부역', 'start_date': '2026-10-01', 'end_date': '2026-10-31'})])]
+
+    def test_the_day_an_answer_pointed_to_becomes_the_base_of_the_next_relative_day(self):
+        # 태릉: 10월 최대 사용일(10-01)을 답한 뒤 "전날은?"에 조회 기간의 끝날을 기준으로 10-30을 답했다
+        self.responses = self.history_kit() + [response(answer(answer='2026-10-01~2026-10-31 가운데 가장 많이 쓴 날은 2026-10-01이며 90톤입니다.'))]
+        _, context = chat_agent._run(self.client, '동부역 10월 최대 사용일은?', self.conversation, time.monotonic() + 55)
+        self.assertEqual((context['date'], context['focus_dates']), ('2026-10-01', ['2026-10-01']))
+        # 날짜를 둘 짚은 답은 어느 날인지 서버가 고르지 않고, 다음 질문의 분류에 두 날짜를 모두 넘긴다
+        responses = self.history_kit()
+        self.kit.evidence['s1']['minimum_observation'] = {'date': '2026-10-09', 'actual_ton': 3.0}
+        self.kit.execute.return_value = {'summary': self.kit.evidence['s1'] | {'source_id': 's1'}}
+        self.responses = responses + [response(answer(answer='가장 많이 쓴 날은 2026-10-01(90톤), 가장 적게 쓴 날은 2026-10-09(3톤)입니다.'))]
+        _, context = chat_agent._run(self.client, '동부역 10월 최대·최소 사용일은?', self.conversation, time.monotonic() + 55)
+        self.assertEqual((context['date'], context['focus_dates']), ('2026-10-31', ['2026-10-01', '2026-10-09']))
+        self.conversation['context'] = context
+        self.responses = [response(route(domain='OUT_OF_SCOPE', intent='UNKNOWN'))]
+        self.run_agent('전날은?')
+        self.assertEqual(json.loads(self.sent[-1]['input'])['context']['focus_dates'], ['2026-10-01', '2026-10-09'])
+
+    def test_an_answer_that_uses_the_previous_week_also_gets_that_weeks_source(self):
+        # 태릉: 최근 7일 213톤, 직전 7일 214톤이라는 답의 출처에 최근 기간만 있었다
+        previous = {'start_date': '2026-11-03', 'end_date': '2026-11-09', 'valid_days': 7, 'total_ton': 214.0, 'source_id': 's2'}
+        self.kit.sources[0].update(kind='history', label='동부역 2026-11-10~2026-11-16 이력', date='2026-11-16')
+        self.kit.sources.append(dict(self.kit.sources[0], id='s2', label='동부역 2026-11-03~2026-11-09 이력', date='2026-11-09'))
+        self.kit.evidence['s1'] = {'station': '동부역', 'coverage': {}, 'statistics': {'weeks': {
+            'recent_week': {'start_date': '2026-11-10', 'end_date': '2026-11-16', 'valid_days': 7, 'total_ton': 213.0}, 'previous_week': previous}}}
+        self.kit.evidence['s2'] = {'station': '동부역'} | previous
+        self.kit.execute = Mock(return_value={'meters': [self.kit.evidence['s1'] | {'source_id': 's1'}]})
+        self.responses = [response(route(intent='TREND_ANALYSIS', date=None)),
+                          response(output=[tool('get_station_history', {'station': '동부역', 'start_date': None, 'end_date': None})]),
+                          response(answer(answer='최근 7일은 213톤, 직전 7일은 214톤입니다.'))]
+        result = self.run_agent('동부역 최근 7일 사용량을 그 전 7일과 비교해 줘')
+        self.assertEqual([source['id'] for source in result['sources']], ['s1', 's2'])
+
+    def arisu_kit(self):
+        """일일 판정(s1)과 아리수 원격검침(s2) 조회가 따로 있는 역."""
+        self.kit.sources.append({'id': 's2', 'label': '동부역 아리수 원격검침', 'kind': 'arisu', 'meter_id': 'secret-meter', 'date': '2026-08-31',
+                                 'href': '#/detail?meter=secret-meter', 'summary': '아리수 누수위험 주의, 계량기 상태 정상, 2026-08-31 12:00 기준'})
+        self.kit.evidence['s2'] = {'station': '동부역', 'arisu_leak_status': '주의', 'arisu_meter_status': '정상',
+                                   'arisu_card_updated_at': '2026-08-31 12:00'}
+        results = {'get_arisu_status': {'meters': [self.kit.evidence['s2'] | {'source_id': 's2'}]},
+                   'get_station_status': {'meters': [self.kit.evidence['s1'] | {'source_id': 's1'}]}}
+        self.kit.execute = Mock(side_effect=lambda name, args: results[name])
+
+    def test_arisu_topic_is_remembered_only_while_answers_cite_arisu(self):
+        self.arisu_kit()
+        arisu_call = tool('get_arisu_status', {'meter_ref': None, 'station': '동부역', 'line': None, 'start_date': None, 'end_date': None})
+        self.responses = [response(route(date=None)), response(output=[arisu_call]),
+                          response(answer(answer='아리수 누수위험 주의입니다(2026-08-31 12:00 기준).', source_ids=['s2']))]
+        self.run_agent('동부역 아리수 누수위험 알려줘')
+        self.assertEqual(self.kit.context.get('topic'), 'arisu')
+        self.responses = [response(route()), response(output=[tool()]), response(answer())]
+        self.run_agent('동부역 현황은?')
+        self.assertNotIn('topic', self.kit.context)
+
+    def test_followup_on_an_arisu_value_keeps_that_indicator_and_its_time(self):
+        # 태릉: 아리수 누수위험 주의를 안내한 뒤 "왜 주의야?"에 전날 일일 판정(정상)과 사용량만 답했다
+        self.arisu_kit()
+        self.conversation['context'] |= {'topic': 'arisu'}
+        both = answer(answer='아리수 누수위험 주의는 2026-08-31 12:00 기준 아리수 자체 표시값이며 이유는 제공되지 않습니다. 일일 판정은 2026-08-31 경고입니다.',
+                      source_ids=['s1', 's2'])
+        self.responses = [response(route(intent='CAUSE_ANALYSIS')), response(output=[tool()]), response(answer()), response(both)]
+        result = self.run_agent('왜 주의야?')
+        self.assertEqual(json.loads(self.sent[0]['input'])['context']['topic'], 'arisu')
+        # 서버가 아리수 값을 먼저 조회해 모델에 넘기고, 일일 판정만 인용한 답은 한 번 돌려보낸다
+        self.assertEqual(self.kit.execute.call_args_list[0].args[0], 'get_arisu_status')
+        self.assertIn('arisu_status', self.sent[1]['input'][0]['content'])
+        self.assertIn('아리수', self.sent[-1]['input'][-1]['content'])
+        self.assertEqual([source['id'] for source in result['sources']], ['s1', 's2'])
+        self.assertIn('2026-08-31 12:00 기준', result['answer'])
+        # 끝내 아리수를 인용하지 않으면 서버가 조회한 아리수 값과 기준 시각을 직접 보여 준다
+        self.responses = [response(route(intent='CAUSE_ANALYSIS')), response(output=[tool()]), response(answer()), response(answer())]
+        result = self.run_agent('왜 주의야?')
+        self.assertIn('아리수 누수위험 주의, 계량기 상태 정상, 2026-08-31 12:00 기준', result['answer'])
+        # 사용량처럼 일일 자료를 묻는 후속 질문에는 아리수 인용을 요구하지 않는다
+        self.responses = [response(route(intent='CAUSE_ANALYSIS')), response(output=[tool()]), response(answer())]
+        result = self.run_agent('사용량은 왜 늘었어?')
+        self.assertEqual([source['id'] for source in result['sources']], ['s1'])
+
+    def test_meter_status_question_gets_the_arisu_status_and_still_needs_the_daily_verdict(self):
+        # 태릉: "계량기 상태" 질문에 확인된 자료가 없다고 답했다(역 상세의 아리수 카드에는 11/17 12시 '정상')
+        self.arisu_kit()
+        both = answer(answer='동부역 계량기 상태 정상입니다(2026-08-31 12:00 기준). 일일 판정은 경고입니다.', source_ids=['s1', 's2'])
+        self.responses = [response(route()), response(output=[tool()]), response(both)]
+        result = self.run_agent('동부역 계량기 상태 어때?')
+        self.assertEqual(self.kit.execute.call_args_list[0].args[0], 'get_arisu_status')
+        self.assertEqual([source['id'] for source in result['sources']], ['s1', 's2'])
+        # 모델이 일일 판정을 조회하지 않아도 서버가 조회한 아리수 값은 보여 주고, 일일 판정이 빠졌다고 알린다
+        self.responses = [response(route()), response(answer(source_ids=['s2']))]
+        result = self.run_agent('동부역 계량기 상태 어때?')
+        self.assertIn('계량기 상태 정상, 2026-08-31 12:00 기준', result['answer'])
+        self.assertIn('일일 위험도 판정은', result['answer'])
+
+    def test_an_explicit_arisu_question_can_be_answered_from_what_the_server_fetched(self):
+        # 아리수를 직접 물은 질문은 예전처럼 아리수 근거만으로 답할 수 있다. 서버가 먼저 조회했다고 그 근거가 덜 쳐지면 안 된다.
+        self.arisu_kit()
+        resolve = tool('resolve_station', {'query': '동부역', 'line': None})
+        self.kit.execute.side_effect = lambda name, args: {'matches': [], 'ambiguous': False} if name == 'resolve_station' else \
+            {'meters': [self.kit.evidence['s2'] | {'source_id': 's2'}]}
+        self.responses = [response(route(date=None)), response(output=[resolve]),
+                          response(answer(answer='동부역 계량기 상태 정상입니다(2026-08-31 12:00 기준).', source_ids=['s2']))]
+        result = self.run_agent('동부역 아리수 계량기 상태 알려줘')
+        self.assertEqual(result['generated_by'], chat_agent.config.OPENAI_MODEL)
+        self.assertEqual([source['id'] for source in result['sources']], ['s2'])
+        # 일일 자료를 묻는 말과 건수 질문은 직전 답이 아리수였어도 아리수 인용을 요구하지 않는다
+        for text in ('주의가 몇 번 있었어?', '경고 횟수는?', '사용량은?'):
+            self.assertFalse(chat_agent.ARISU_FOLLOWUP.search(text) and not chat_agent.DAILY_WORDS.search(text), text)
+
+    def test_week_of_month_wording_becomes_a_calendar_week(self):
+        # 당산: "11월 둘째 주"는 실패하고 날짜를 직접 쓰면 답했다. 일요일로 시작하는 달력에서 그 달 1일이 든 주가 첫째 주다.
+        today = date(2026, 11, 28)
+        for text, expected in (('11월 둘째 주 사용량', ('2026-11-08', '2026-11-14')), ('2026년 10월 첫째 주', ('2026-10-01', '2026-10-03')),
+                               ('10월 5째주 경고', ('2026-10-25', '2026-10-31')), ('12월 첫째 주', ('2025-12-01', '2025-12-06')),
+                               ('10월 여섯째 주', None), ('둘째 주 회의', None)):
+            with self.subTest(text=text):
+                self.assertEqual(chat_agent._week_of_month(text, today), expected)
+        # 분류가 모호하다고 해도 서버가 계산한 기간으로 조회하고, 해석한 날짜를 답에 밝힌다
+        self.kit.evidence['s1'] |= {'start_date': '2026-11-08', 'end_date': '2026-11-14'}
+        self.kit.execute.return_value = {'summary': self.kit.evidence['s1'] | {'source_id': 's1'}}
+        self.responses = [response(route(intent='TREND_ANALYSIS', date=None, needs_clarification=True)),
+                          response(output=[tool('get_station_history', {'station': '동부역', 'start_date': '2026-11-08', 'end_date': '2026-11-14'})]),
+                          response(answer(answer='동부역의 사용량은 20톤입니다.'))]
+        with patch.object(chat_agent, 'today', return_value=today):
+            result = self.run_agent('동부역 11월 둘째 주 사용량')
+        self.assertEqual(self.kit.execute.call_args.args[1]['start_date'], '2026-11-08')
+        self.assertIn('2026-11-08~2026-11-14', result['answer'])
+
+    def test_clarification_and_no_evidence_do_not_ask_again_for_what_was_given(self):
+        # 동대문: 역명과 기간을 다 적었는데 같은 정보를 다시 요구받았다
+        self.responses = [response(route(needs_clarification=True))]
+        text = self.run_agent('동부역 8월 31일 상태')['answer']
+        self.assertNotIn('역 이름', text)
+        self.assertIn('동부역', text)
+        self.responses = [response(route(date=None, needs_clarification=True))]
+        self.assertIn('날짜나 기간', self.run_agent('동부역 상태')['answer'])
+        self.responses = [response(route()), response(answer())]
+        self.assertNotIn('역 이름과 조회 날짜를', self.run_agent()['answer'])
+        self.conversation['context'] = {}
+        self.responses = [response(route(station=None, date=None)), response(answer())]
+        self.assertEqual(self.run_agent('사용량')['answer'], chat_agent.NO_EVIDENCE)
 
 
 if __name__ == '__main__':

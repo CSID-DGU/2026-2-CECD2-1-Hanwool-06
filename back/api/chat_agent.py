@@ -87,6 +87,13 @@ WEB_TOOLS = {'search_local_events'}
 # 사용자가 아리수 항목을 직접 물었는지는 모델 분류가 아니라 질문 문장으로 정한다. '누수 위험', '계량기 상태'처럼
 # LightGBM 판정으로도 읽히는 말은 넣지 않는다. 검침 장애와 실시간 사용량은 아리수에만 있는 값이다.
 ARISU_TOPIC = re.compile(r'아리수|원격\s?검침|실시간\s?사용량|(?:통신|계량기|검침)\s?장애')
+# 계량기·검침 상태는 아리수 원격검침에만 있는 값이다. 이것을 묻는 질문, 아리수 값의 원인을 묻는 질문, 직전 아리수 답을 잇는 질문은
+# 서버가 아리수 값을 먼저 조회해 모델에 넘기고 답이 그것을 인용하게 한다(현장 실증: 아리수 주의의 이유를 물었는데 전날 일일 판정만 답함).
+# 일일 판정(LightGBM) 인용은 그대로 요구하므로 아리수 값만으로 '정상'이라고 답하지는 못한다.
+METER_STATUS = re.compile(r'(?:계량기|검침)\s?상태')
+# 직전 답이 아리수 값이었을 때(context.topic) 그 값을 잇는 말. 사용량·판정처럼 일일 자료를 묻는 말이 있으면 잇는 질문으로 보지 않는다.
+ARISU_FOLLOWUP = re.compile(r'안전|주의|경고|누수|상태|기준|왜|이유|원인|까닭')
+DAILY_WORDS = re.compile(r'사용량|위험도|예측|판정|승하차|요금|청구|횟수|건수|몇\s?번')
 ALLOWED = {
     'STATION_STATUS': {'resolve_station'} | DATA_TOOLS | ARISU_TOOLS,
     'TREND_ANALYSIS': {'resolve_station'} | DATA_TOOLS,
@@ -215,10 +222,14 @@ def _create(client, deadline, *, schema, name, **kwargs):
 
 def _model_context(context):
     # 실제 고객번호와 계량기 ID를 포함하는 서버 문맥은 모델에 보내지 않는다.
-    safe = {key: context[key] for key in ('station', 'date', 'line') if isinstance(context.get(key), str)}
+    # topic: 직전 답이 아리수 원격검침 값이었는지. focus_dates: 직전 답이 낱개로 짚은 날짜('전날'·'그날'의 기준).
+    safe = {key: context[key] for key in ('station', 'date', 'line', 'topic') if isinstance(context.get(key), str)}
     if isinstance(context.get('stations'), list):
         safe.pop('station', None)
         safe['stations'] = [value for value in context['stations'] if isinstance(value, str)][:12]
+    focus = [value for value in context.get('focus_dates') or [] if isinstance(value, str)][:5]
+    if focus:
+        safe['focus_dates'] = focus
     return safe
 
 
@@ -240,7 +251,12 @@ def _classify(client, message, conversation, deadline):
             '전체 요청에 이전 역을 끼워 넣지 않는다. 그 역/전날/두 역처럼 문맥을 잇는 질문에만 이전 역을 복원한다. '
             '기간 상한은 없다. "2025년부터 오늘까지"는 2025-01-01부터 입력 today까지이며, 실제 자료의 유무로 요청 기간을 줄이지 않는다. '
             '특정 하루는 date만, 명시한 기간은 start_date/end_date만 채운다. '
-            '오늘·올해·이번 달·어제는 입력 today를 기준으로, "전날"은 저장된 기준일의 하루 전으로 해석한다. '
+            '오늘·올해·이번 달·어제는 입력 today를 기준으로 해석한다. '
+            '"전날"·"다음 날"·"그날"은 직전 답이 짚은 날짜가 기준이다. context.focus_dates가 하나면 그 날짜이고, 여럿이면 질문과 직전 답이 '
+            '가리키는 날을 고르며 정할 수 없으면 확인을 요청한다. focus_dates가 없으면 저장된 기준일(context.date)이 기준이다. '
+            'context.topic이 arisu이면 직전 답은 아리수 원격검침(실시간) 값이었다. "왜 주의야?", "언제 기준이야?"처럼 그 값을 잇는 질문은 '
+            '아리수 질문으로 보고(원인을 물으면 CAUSE_ANALYSIS, 그 밖에는 STATION_STATUS) 날짜를 null로 둔다. '
+            '"○월 ○째 주"는 서버가 날짜로 바꾸므로 모호하다고 보지 않는다. '
             '최근/최신 또는 최근 N일·N주처럼 최신 자료일이 기준인 요청은 날짜들을 null로 두어 도구에서 기준일을 확인하게 한다. '
             '날짜 미지정도 null(원격 자료 기준)이며 최근 사용량 비교는 최신일 기준의 현재 구간과 직전 구간을 비교한다. '
             '월·일만 있으면 이전 문맥의 연도 또는 오늘의 연도를 적용하고, 날짜 해석이 모호하면 확인을 요청한다. '
@@ -748,6 +764,91 @@ def _result(answer, route, sources=None, generated_by='none'):
     return {'answer': answer, 'sources': sources or [], 'domain': route.domain, 'intent': route.intent, 'generated_by': generated_by}
 
 
+_WEEK_ORDINALS = {'첫': 1, '둘': 2, '셋': 3, '넷': 4, '다섯': 5, '여섯': 6}
+_WEEK_OF_MONTH = re.compile(r'(?:(\d{4})\s?년\s?)?(\d{1,2})\s?월\s?(?:의\s?)?(첫|둘|셋|넷|다섯|여섯|[1-6])\s?(?:번\s?)?째\s?주')
+
+
+def _week_of_month(text, now):
+    """'11월 둘째 주' → 그 주의 (첫날, 끝날). 일요일로 시작하는 달력(역 상세의 달력과 같다)에서 그 달 1일이 든 주가 첫째 주이고,
+    그 달 밖의 날은 뺀다. 연도가 없으면 올해, 아직 오지 않은 달이면 지난해다. 그런 주가 없으면 None."""
+    match = _WEEK_OF_MONTH.search(text)
+    if not match:
+        return None
+    try:
+        month, nth = int(match[2]), _WEEK_ORDINALS.get(match[3]) or int(match[3])
+        year = int(match[1]) if match[1] else now.year - (month > now.month)
+        first = date(year, month, 1)
+        last = date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)
+    except ValueError:
+        return None
+    sunday = first - timedelta(days=(first.weekday() + 1) % 7) + timedelta(weeks=nth - 1)
+    start, end = max(sunday, first), min(sunday + timedelta(days=6), last)
+    return (start.isoformat(), end.isoformat()) if start <= end else None
+
+
+def _clarification(route):
+    """모호하다고 분류된 질문에는 빠진 것만 묻는다. 이미 적은 역과 날짜를 되묻지 않는다."""
+    stations = '·'.join(route.stations[:3])
+    period = route.date or '~'.join(day for day in (route.start_date, route.end_date) if day)
+    if stations and period:
+        return f'{stations}, {period} 조건은 확인했지만 무엇을 볼지 정하지 못했습니다. 사용량·위험도 판정·아리수 상태 가운데 궁금한 것을 적어 주세요.'
+    if stations:
+        return f'{stations}의 어느 날짜나 기간을 볼지 알려 주세요. "최근"이라고 적으면 최신 자료를 확인합니다.'
+    if period:
+        return '조회할 역 이름을 알려 주세요. 담당 범위 전체를 보려면 "전체 역"이라고 적어 주세요.'
+    return '조회할 역 이름과 날짜 또는 기간을 알려 주세요. 날짜를 생략하면 최신 자료를 확인합니다.'
+
+
+def _no_evidence(route):
+    """답을 만들지 못했을 때의 안내. 역과 날짜를 이미 받았으면 다시 알려 달라고 하지 않는다."""
+    if route.stations and (route.date or route.start_date or route.end_date):
+        return ('이 질문에 답할 수 있는 확인된 자료를 찾지 못했습니다. 사용량·심각도·원인은 확인되지 않았습니다. '
+                '역과 날짜는 확인했으니, 사용량·위험도 판정·아리수 상태 가운데 궁금한 것을 한 가지씩 물어 주세요.')
+    return NO_EVIDENCE
+
+
+def _focus_dates(answer):
+    """답이 낱개로 짚은 날짜(기간 'A~B'의 양 끝은 뺀다). 다음 질문의 '전날'·'그날'이 가리키는 날이다."""
+    return sorted(set(re.findall(r'\d{4}-\d{2}-\d{2}', _DAY_RANGE.sub(' ', _iso_dates(answer)))))[:5]
+
+
+def _remember(context, focus, arisu):
+    """다음 질문이 이어 쓸 문맥: 답이 낱개로 짚은 날짜와, 답이 아리수 값이었는지. 하루만 짚었으면 그날이 기준일이 된다
+    (조회 도구는 기준일을 조회 기간의 끝날로 남기므로, 10월 최대 사용일 10-01 뒤의 '전날'이 10-30이 됐다)."""
+    context.pop('focus_dates', None)
+    context.pop('topic', None)
+    if focus:
+        context['focus_dates'] = focus
+    if len(focus) == 1:
+        context['date'] = focus[0]
+    if arisu:
+        context['topic'] = 'arisu'
+
+
+def _cites_arisu(kit, sources):
+    """출처 가운데 아리수 원격검침 근거(계량기 행이나 아리수 집계)가 있는지."""
+    return any(isinstance(kit.evidence[source['id']].get('arisu_leak_status'), str)
+               or isinstance(kit.evidence[source['id']].get('leak_status_counts'), dict) for source in sources)
+
+
+def _with_period_sources(kit, sources, answer):
+    """직전 7일의 날짜나 합계를 쓴 답에는 그 기간의 출처도 붙인다. 모델이 최근 기간의 출처만 골라도 두 기간을 각각 열 수 있다."""
+    by_id = {source['id']: source for source in kit.sources}
+    text = _iso_dates(answer)
+    numbers = _numbers(text)
+    added = []
+    for source in sources:
+        statistics = kit.evidence[source['id']].get('statistics')
+        previous = (statistics.get('weeks') or {}).get('previous_week') if isinstance(statistics, dict) else None
+        if not isinstance(previous, dict) or previous.get('source_id') not in by_id:
+            continue
+        used = any(isinstance(previous.get(key), str) and previous[key] in text for key in ('start_date', 'end_date')) \
+            or _is_count(previous.get('total_ton')) and Decimal(str(previous['total_ton'])) in numbers
+        if used and all(item['id'] != previous['source_id'] for item in [*sources, *added]):
+            added.append(by_id[previous['source_id']])
+    return sources + added
+
+
 def _station_key(value):
     return re.sub(r'\s+', '', value).removesuffix('역').lower()
 
@@ -934,6 +1035,8 @@ REPAIR_NOTES = {
                                 '장애가 없다고 쓸 때는 그 역·날짜를 조회한 아리수 결과를 인용하고, 근거에 장애가 있으면 없다고 쓰지 않는다.',
     'Zero anomalies cannot be inferred without analysis': '분석 자료가 없으면 정상·이상 없음·0건이라고 하지 않고 확인할 수 없다고 쓴다. '
                                                           '아리수 값은 "계량기 상태 정상", "통신 장애·계량기 장애 기록은 조회되지 않았습니다"처럼 쓴다.',
+    'Missing Arisu evidence': '이 질문은 아리수 원격검침 값을 묻는다. 입력의 arisu_status(서버가 미리 조회한 get_arisu_status 결과)에 있는 '
+                              '아리수 누수위험·계량기 상태와 기준 시각을 답에 쓰고 그 source_id를 넣는다. 일일 판정은 날짜와 함께 따로 적는다.',
     'Missing alert stations': '답에 쓴 날짜(날짜가 없으면 조회 기간)의 find_anomalies 주의·경고 행에 나온 역을 사용량 증가·감소와 상관없이 '
                               '모두 쓰고 그 행의 source_id도 넣는다. 누수 질문이면 증가는 누수 신호로, 감소는 "사용량 감소"로 나눠 쓴다.',
     'Model supplied a link or markup': '답변에 링크나 마크업을 넣지 않는다.',
@@ -966,12 +1069,17 @@ def _run(client, message, conversation, deadline, progress=_no_progress):
     if route.domain == 'UNCLEAR' or route.intent not in ALLOWED:
         return _result('어느 역의 상수도 현황이나 어떤 설비 점검이 궁금한지 구체적으로 알려 주세요.', route), conversation['context']
     context = dict(conversation['context'])
+    # "11월 둘째 주"는 서버가 날짜로 바꾼다. 모델이 주를 세다 틀리거나 모호하다고 되묻지 않게 한다.
+    week = _week_of_month(message, today())
+    if week:
+        route.date, (route.start_date, route.end_date), route.needs_clarification = None, week, False
     if route.needs_clarification:
-        return _result('조회할 역 이름과 날짜 또는 기간을 알려 주세요. 날짜를 생략하면 최신 자료를 확인합니다.', route), context
+        return _result(_clarification(route), route), context
     from back.rag.tools import ChatTools, TOOL_SCHEMAS
     previous_stations = context.get('stations', [context['station']] if context.get('station') else [])
     if previous_stations != route.stations or context.get('line') != route.line:
         context = {}
+    carried = context.get('topic') == 'arisu'   # 같은 역을 잇는 질문이고 직전 답이 아리수 값이었다
     context.update(stations=route.stations, line=route.line)
     context.pop('station', None)
     if route.date:
@@ -1042,12 +1150,36 @@ def _run(client, message, conversation, deadline, progress=_no_progress):
         '찾은 사건이 없으면 검색 이야기를 쓰지 않는다. '
         'source_ids는 12개까지다. 출처가 많으면 전체 집계 source_id를 먼저 넣고 대표 행만 넣는다. '
         "원인 질문의 답에는 '확정'이라는 말을 쓰지 않는다. 서버가 답 앞에 현장 확인 전에는 원인을 확정할 수 없다는 안내를 붙이므로, "
-        "원인은 '후보', '가능성'으로만 쓴다.")
-    inputs = [{'role': 'user', 'content': _json({'message': message, 'route': route.model_dump(),
-               'context': _model_context(context), 'recent_messages': conversation['messages']})}]
+        "원인은 '후보', '가능성'으로만 쓴다. "
+        '입력에 arisu_status가 있으면 서버가 이 질문을 위해 미리 조회한 get_arisu_status 결과다. 그 아리수 값과 기준 시각을 답에 쓰고 '
+        '그 source_id를 source_ids에 넣는다. context.topic이 arisu이면 직전 답은 아리수 원격검침 값이었으므로, "왜 주의야?"처럼 '
+        '그 값을 잇는 질문에는 같은 아리수 값과 기준 시각을 다시 밝힌다. 아리수는 누수위험을 그렇게 표시한 이유를 제공하지 않는다. '
+        '이유를 지어내지 않고 "아리수 자체 표시값이며 이유는 제공되지 않는다"고 쓴다. 일일 판정은 날짜와 함께 따로 적되 아리수 값의 이유로 쓰지 않는다. '
+        '계량기 상태·검침 상태 질문은 아리수 계량기 상태와 기준 시각을 먼저 답하고, get_station_status의 일일 판정을 따로 적는다. '
+        '최근 7일과 직전 7일을 비교한 답은 weeks.previous_week.source_id도 source_ids에 넣는다.')
     calls = 0
     missing_codes = set()
     delivered_ids, primary_ids = set(), set()
+    # 아리수 값을 묻거나 잇는 질문은 서버가 먼저 조회해 모델에 넘긴다(위의 METER_STATUS 설명). 조회되지 않으면 평소대로 답한다.
+    arisu_ids, arisu_status, arisu_fetched = set(), [], []
+    if 'get_arisu_status' in schemas and (METER_STATUS.search(message) or route.intent == 'CAUSE_ANALYSIS' and ARISU_TOPIC.search(message)
+                                          or carried and ARISU_FOLLOWUP.search(message) and not DAILY_WORDS.search(message)):
+        progress('arisu')
+        for station in route.stations[:3] or [None]:
+            result = kit.execute('get_arisu_status', {'meter_ref': None, 'station': station, 'line': route.line, 'start_date': None, 'end_date': None})
+            encoded = _json(result)
+            if result.get('error') or len(encoded.encode()) > MAX_TOOL_BYTES:
+                missing_codes.add(result.get('code') or 'result_too_large')
+                continue
+            arisu_status.append(result)
+            arisu_fetched.append((station, {source['id'] for source in kit.sources if _json(source['id']) in encoded}))
+            arisu_ids |= arisu_fetched[-1][1]
+        delivered_ids.update(arisu_ids)
+    need_arisu = bool(arisu_ids)
+    inputs = [{'role': 'user', 'content': _json({'message': message, 'route': route.model_dump(), 'context': _model_context(context),
+               'recent_messages': conversation['messages']} | ({'arisu_status': arisu_status} if need_arisu else {}))}]
+    # "○월 ○째 주"로 받은 기간은 어떻게 해석했는지 답 끝에 밝힌다.
+    period_note = f'\n\n조회 기간 안내: 질문의 주는 일요일로 시작하는 달력 기준 {week[0]}~{week[1]}로 보았습니다.' if week else ''
     aliases = {_station_key(station): _station_key(station) for station in route.stations}
     primary_groups = {group: set() for group in aliases.values()} if route.stations and route.intent != 'MAINTENANCE_GUIDE' else {'*': set()}
     # 아리수 조회만으로 답해도 되는 것은 사용자가 아리수 항목을 직접 물었을 때뿐이다. 그 밖의 질문은 LightGBM 조회 결과를 인용해야 한다.
@@ -1058,6 +1190,12 @@ def _run(client, message, conversation, deadline, progress=_no_progress):
                      'ANOMALY_SEARCH': {'find_anomalies'} | arisu}[route.intent]
     if route.intent == 'STATION_STATUS' and (route.start_date or route.end_date):
         primary_tools = primary_tools | {'get_station_history'}   # 기간을 물은 현재 상태는 기간 조회가 답이다
+    if ARISU_TOOLS & primary_tools:
+        # 아리수를 직접 물은 질문에서는 서버가 먼저 조회한 것도 모델이 직접 조회한 것과 같이 질문에 답하는 근거다.
+        for station, ids in arisu_fetched:
+            primary = ids if station else ids & {source['id'] for source in kit.sources if source['kind'] == 'query'}
+            primary_ids.update(primary)
+            primary_groups.get(aliases[_station_key(station)] if station else '*', set()).update(primary)
     repaired = False
     for round_index in range(MAX_ROUNDS):
         _check_scope(conversation)
@@ -1072,12 +1210,16 @@ def _run(client, message, conversation, deadline, progress=_no_progress):
         if not tool_calls:
             try:
                 answer, sources = _validated_answer(response.output_text, kit, route, delivered_ids, primary_ids, primary_groups, message)
+                if need_arisu and not _cites_arisu(kit, sources):
+                    raise ValueError('Missing Arisu evidence')
+                _remember(kit.context, _focus_dates(answer), _cites_arisu(kit, sources))
+                sources = _with_period_sources(kit, sources, answer)
                 notice = _coverage_notice(kit, sources, route)
                 if notice:
                     answer += '\n\n' + notice
                 if 'corpus_not_registered' in missing_codes:
                     answer += '\n\n등록된 점검 문서 또는 검증 사례가 없어 해당 문서의 근거는 확인하지 못했습니다.'
-                return _result(answer, route, sources, config.OPENAI_MODEL), kit.context
+                return _result(answer + period_note, route, sources, config.OPENAI_MODEL), kit.context
             except (ValueError, ValidationError, KeyError, TypeError) as exc:
                 # 질문에 맞는 근거가 이미 전달됐을 때만 한 번 고쳐 쓰게 한다. 근거가 없으면 고칠 거리가 없고,
                 # 마지막 차례에는 고쳐 쓸 기회가 없으니 아래의 조회 근거 표시로 끝낸다.
@@ -1087,17 +1229,22 @@ def _run(client, message, conversation, deadline, progress=_no_progress):
                     progress('repair')
                     continue
                 # 문장 생성만 실패했을 때는 이미 전달된 실제 조회 요약까지 숨기지 않는다.
-                sources = [source for source in kit.sources if source['id'] in primary_ids & delivered_ids
-                           and source['id'] in kit.evidence and source.get('summary')][:12]
+                # 아리수 값을 묻는 질문이면 서버가 조회한 아리수 값을 먼저 보인다(일일 판정만 보여 주면 다른 지표로 답한 셈이 된다).
+                shown = primary_ids & delivered_ids | arisu_ids
+                sources = sorted((source for source in kit.sources if source['id'] in shown and source['id'] in kit.evidence and source.get('summary')),
+                                 key=lambda source: source['id'] not in arisu_ids)[:12]
                 if sources:
                     answer = '답변 문장을 확인하지 못해 조회된 근거를 직접 표시합니다.\n\n' + '\n\n'.join(
                         f'{source["label"]}: {source["summary"][:300]}' for source in sources)
-                    if any(not group for group in primary_groups.values()):
+                    if not primary_ids & delivered_ids:
+                        answer += '\n\n일일 위험도 판정은 이 답에 포함되지 않았습니다. 역 상세 화면에서 확인하세요.'
+                    elif any(not group for group in primary_groups.values()):
                         answer += '\n\n요청한 모든 역 또는 전체 범위의 자료를 확인하지 못해 비교를 완성하지 못했습니다.'
                     notice = _coverage_notice(kit, sources, route)
                     if notice:
                         answer += '\n\n' + notice
-                    return _result(answer, route, sources), kit.context
+                    _remember(kit.context, [], _cites_arisu(kit, sources))
+                    return _result(answer + period_note, route, sources), kit.context
                 break
         if calls + len(tool_calls) > MAX_TOOL_CALLS:
             break
@@ -1177,7 +1324,7 @@ def _run(client, message, conversation, deadline, progress=_no_progress):
     elif 'deadline_exceeded' in missing_codes:
         answer = '자료 조회 시간이 초과되어 확인된 답변을 만들지 못했습니다. 범위를 좁혀 다시 질문하세요.'
     else:
-        answer = NO_EVIDENCE
+        answer = _no_evidence(route)
     return _result(answer, route), kit.context
 
 
