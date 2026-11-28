@@ -6,7 +6,7 @@ import LineChart from "./Detail/LineChart.jsx";
 import FileLink from "../components/FileLink.jsx";
 import Dropdown, { SelectField } from "../components/Dropdown.jsx";
 import { FilterHeader, SortHeader } from "../components/TableHeader.jsx";
-import { billedMonthRange, collectedRange, compactWonFormatter, monthlyChanges, officeLines, partialMonths, PERIOD_PRESETS, periodPreset, STAT_GROUPS, stationOptions, statisticsPeriod, statRowKey, sumFields } from "./statisticsData.js";
+import { billedMonthRange, collectedRange, compactWonFormatter, monthlyChanges, officeLines, partialMonths, PERIOD_PRESETS, periodPreset, pickedSum, STAT_GROUPS, stationOptions, statisticsPeriod, statRowKey } from "./statisticsData.js";
 import { compareText, nextSortKey, sortRows } from "../sorting.js";
 import { exportFilename, exportRange } from "../exportNames.js";
 
@@ -105,9 +105,8 @@ export default function StatisticsPage({ data }) {
   // 고른 행의 합계. 고른 행이 없으면 표에 보이는 행 전부를 더한다(외부망에서는 Excel 없이 화면에서 합계를 봐야 한다).
   const rowKey = statRowKey;
   const nameColumns = (group !== "line") + (group === "meter");   // 묶는 단위에 따라 더 보이는 열(역, 계량기)
-  const pickedRows = visibleRows.filter((r) => picked.has(rowKey(r)));
+  const { chosen: pickedRows, totals } = pickedSum(visibleRows, picked, rowKey, ["usage_ton", "billed_usage_ton", "billed_won", "observation_count", "bill_count"]);
   const allPicked = visibleRows.length > 0 && pickedRows.length === visibleRows.length;
-  const totals = sumFields(pickedRows.length ? pickedRows : visibleRows, ["usage_ton", "billed_usage_ton", "billed_won", "observation_count", "bill_count"]);
   const togglePick = (key) => setPicked((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next; });
   // 달별 합계의 전월·전년 같은 달 대비 증감률
   // 일일 사용량은 날짜로 더하므로 조회 기간이 달 중간에서 끊긴 달(대개 진행 중인 이번 달)은 비교하지 않는다. 요금은 청구월 단위라 그대로 비교한다.

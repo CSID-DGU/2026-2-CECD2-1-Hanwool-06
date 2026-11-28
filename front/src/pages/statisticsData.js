@@ -87,6 +87,13 @@ export function sumFields(rows, fields) {
   }));
 }
 
+// 표에서 고른 행(chosen)과 그 합계. 고른 행이 지금 보이는 행 가운데 없으면 보이는 행 전부를 더한다.
+// rows: 지금 보이는 행, picked: 고른 행의 열쇠(Set), key: 행 → 열쇠. 통계의 월별 내역과 전체 현황의 계량기 목록이 함께 쓴다.
+export function pickedSum(rows, picked, key, fields) {
+  const chosen = rows.filter((row) => picked.has(key(row)));
+  return { chosen, totals: sumFields(chosen.length ? chosen : rows, fields) };
+}
+
 // 요금 합계에 들어간 청구월의 범위(청구서가 있는 첫 달과 마지막 달). 청구서가 없으면 null.
 export function billedMonthRange(rows = []) {
   const months = rows.filter((r) => r.bill_count > 0).map((r) => r.month).sort();

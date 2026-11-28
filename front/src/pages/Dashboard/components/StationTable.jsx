@@ -1,9 +1,11 @@
+import { useState } from "react";
 import DailyTag from "./DailyTag.jsx";
 import LineBadges from "./LineBadges.jsx";
 import RiskBadge from "./RiskBadge.jsx";
 import { EmptyNote, SectionTitle } from "../../Detail/ui.jsx";
 import { detailHref, signedPct, ton, won } from "../../Detail/data.js";
 import { nextSort, riskMeta } from "../dashboardData.js";
+import { pickedSum } from "../../statisticsData.js";
 import { FilterHeader, SortHeader } from "../../../components/TableHeader.jsx";
 
 const DATE_HINTS = { asc: "오래된순, 누르면 최신순", desc: "최신순, 누르면 오래된순", idle: "누르면 최신순" };
@@ -18,6 +20,13 @@ export default function StationTable({ stations, total = stations.length, filter
   const filter = (key) => (next) => onFilterChange?.(key, next);
   const riskItems = Object.entries(riskMeta).filter(([risk]) => !["all", "billing_only"].includes(risk))
     .map(([risk, meta]) => ({ value: risk, label: `${meta.label} ${riskCounts[risk] || 0}개` }));
+  // 고른 행의 합계(고르지 않으면 보이는 행 전부). 실증(성산): 외부망에서는 Excel 없이 화면에서 고른 값의 합계를 봐야 한다.
+  const [picked, setPicked] = useState(() => new Set());
+  const { chosen, totals } = pickedSum(stations, picked, (station) => station.id, ["usage", "latestBillAmount"]);
+  const allPicked = stations.length > 0 && chosen.length === stations.length;
+  const togglePick = (id) => setPicked((current) => { const next = new Set(current); if (!next.delete(id)) next.add(id); return next; });
+  // 더한 값의 날짜(청구 확인은 청구월)가 서로 다르면 합계 옆에 밝힌다.
+  const mixedDates = new Set((chosen.length ? chosen : stations).map((station) => (billingOnly ? station.latestBillMonth : station.dailyDate)).filter(Boolean)).size > 1;
   return (
     <section className="table-panel">
       <SectionTitle as="h2" right={actions}>
@@ -36,11 +45,13 @@ export default function StationTable({ stations, total = stations.length, filter
           {/* 조건·숫자 열은 가장 긴 글("종합운동장영업사업소", "첫 수집 대기 00개")이 잘리지 않는 고정 폭,
               역명 열이 남은 폭을 가진다. 검색·조건을 바꿔도 열이 흔들리지 않는다. */}
           <colgroup>
-            {(billingOnly ? [null, 120, 170, 150, 150] : [null, 120, 170, 200, 110, 110, 150])
+            {(billingOnly ? [44, null, 120, 170, 150, 150] : [44, null, 120, 170, 200, 110, 110, 150])
               .map((width, i) => <col key={i} style={width ? { width: `${width}px` } : undefined} />)}
           </colgroup>
           <thead>
             <tr>
+              <th className="stats-pick"><input type="checkbox" checked={allPicked} disabled={!stations.length} aria-label="보이는 계량기 모두 선택"
+                onChange={() => setPicked(allPicked ? new Set() : new Set(stations.map((station) => station.id)))} /></th>
               <SortHeader column="name" label="역명" sortKey={sortKey} onSort={sort} />
               <FilterHeader label="호선" value={filters.selectedLine} onChange={filter("selectedLine")} items={lines.map((line) => ({ value: line, label: `${line}호선` }))} />
               <FilterHeader label="영업사업소" value={filters.selectedOffice} onChange={filter("selectedOffice")} items={offices.map((office) => ({ value: String(office.id), label: office.name }))} />
@@ -56,6 +67,7 @@ export default function StationTable({ stations, total = stations.length, filter
           <tbody>
             {stations.map((station) => (
               <tr key={station.id}>
+                <td className="stats-pick"><input type="checkbox" checked={picked.has(station.id)} onChange={() => togglePick(station.id)} aria-label={`${station.name} ${station.displayName} 선택`} /></td>
                 <td>
                   <a className="station-link" href={detailHref(station.id)}>{station.name}</a>
                   <small>{station.displayName} {station.customerNo}
@@ -76,6 +88,11 @@ export default function StationTable({ stations, total = stations.length, filter
               </tr>
             ))}
           </tbody>
+          {stations.length > 0 && <tfoot><tr className="stats-sum-row">
+            <th colSpan={5}>{chosen.length ? `고른 ${chosen.length}개 합계` : `보이는 ${stations.length}개 합계 (행을 고르면 고른 행만 더합니다)`}
+              {mixedDates && <small>{billingOnly ? "청구월" : "사용량 날짜"}이 서로 다른 값이 섞여 있습니다</small>}</th>
+            {billingOnly ? <td className="num">{won(totals.latestBillAmount)} 원</td> : <><td className="num">{ton(totals.usage)} 톤</td><td /><td /></>}
+          </tr></tfoot>}
         </table>
         {stations.length === 0 ? <EmptyNote>
           {filtering ? "검색어·조건에 맞는 계량기가 없습니다." : "표시할 계량기가 없습니다."}

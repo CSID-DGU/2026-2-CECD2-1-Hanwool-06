@@ -95,6 +95,17 @@ test("statistics offer the stations of the chosen office and line, and a chosen 
   assert.equal(new Set([base, { ...base, station_id: "s1" }, { ...base, station_id: "s1", meter_id: "a" }, { ...base, station_id: "s1", meter_id: "b" }].map(statRowKey)).size, 4);
 });
 
+// 성산: 외부망에서는 Excel 없이 화면에서 고른 값의 합계를 봐야 한다(통계의 월별 내역, 전체 현황의 계량기 목록).
+import { pickedSum } from "../src/pages/statisticsData.js";
+test("a table sums the picked rows, or every shown row when none is picked", () => {
+  const rows = [{ id: "a", usage: 3 }, { id: "b", usage: 4.5 }, { id: "c", usage: null }];
+  const key = (row) => row.id;
+  assert.deepEqual(pickedSum(rows, new Set(), key, ["usage"]), { chosen: [], totals: { usage: 7.5 } });
+  // 지금 보이지 않는 행(다른 조건에서 고른 것)은 더하지 않는다
+  assert.deepEqual(pickedSum(rows, new Set(["b", "zzz"]), key, ["usage"]), { chosen: [rows[1]], totals: { usage: 4.5 } });
+  assert.deepEqual(pickedSum(rows, new Set(["c"]), key, ["usage"]).totals, { usage: null });
+});
+
 // 화면 조각을 실제로 그려 확인한다(상세 화면 테스트와 같은 방식).
 async function rendering(run) {
   const { createServer } = await import("vite");
@@ -104,6 +115,23 @@ async function rendering(run) {
   try { await run(async (path, props) => renderToStaticMarkup(createElement((await server.ssrLoadModule(path)).default, props))); }
   finally { await server.close(); }
 }
+
+test("the meter list has a checkbox per row and a sum row for usage or paid amount", async () => {
+  await rendering(async (render) => {
+    const stations = [
+      { id: "a", name: "가역", displayName: "가역1", customerNo: "001", lines: ["1"], office: "종로", risk: "ok", usage: 3, delta: 6.3, dailyDate: "2026-11-16", riskDate: "2026-11-16", latestBillMonth: "2026-10", latestBillAmount: 1000 },
+      { id: "b", name: "나역", displayName: "나역1", customerNo: "002", lines: ["1"], office: "종로", risk: "warn", usage: 4.5, delta: -6.2, dailyDate: "2026-11-16", riskDate: "2026-11-16", latestBillMonth: "2026-10", latestBillAmount: 2500 },
+    ];
+    const daily = await render("/src/pages/Dashboard/components/StationTable.jsx", { stations });
+    assert.equal(daily.match(/type="checkbox"/g).length, 3);   // 모두 선택 + 행마다 하나
+    assert.match(daily, /aria-label="가역 가역1 선택"/);
+    assert.match(daily, /<tfoot>.*보이는 2개 합계.*<td class="num">7\.5 톤<\/td>.*<\/tfoot>/s);
+    const billing = await render("/src/pages/Dashboard/components/StationTable.jsx", { stations, billingOnly: true });
+    assert.match(billing, /<tfoot>.*보이는 2개 합계.*<td class="num">3,500 원<\/td>.*<\/tfoot>/s);
+    const empty = await render("/src/pages/Dashboard/components/StationTable.jsx", { stations: [] });
+    assert.doesNotMatch(empty, /<tfoot>/);
+  });
+});
 
 test("the statistics form lets a station be searched, between the line and the meter", async () => {
   await rendering(async (render) => {
