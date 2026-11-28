@@ -10,6 +10,7 @@ NCP 운영 서버(`water-prod`, Ubuntu 24.04)에 실제로 깔려 있는 설정 
 | 03:30 | `water-backup.timer` → `water-backup.sh` | DB 사본 + 데이터 폴더(이력 자료 `history/` 포함) + 지금 화면용 스냅샷을 묶어 Object Storage `hanwool-water-backup/daily/<날짜>/`에 올림. 서버에 7일, 스토리지에 180일 보관 |
 | 08:00 | 웹 서버(`water-monitor.service`) 안의 수집기 | 아리수 일일 사용량·청구서 수집. 일시 오류는 30분 간격 최대 2번 재시도, 남은 실패는 총괄 관리자에게 메일. 다 끝나면 `settings.collection_auto_settled`에 날짜를 남김 |
 | 08:05~ | `water-refresh.timer` → `water-refresh.sh` | 위 표시가 생길 때까지 1분마다 확인 → 승하차 수집(전날 자료가 없으면 10분마다 다시, 최대 1시간) → 모델 갱신 → 성공하면 아래 보관을 바로 한 번 더 실행(`OnSuccess`. 채팅이 버킷 사본을 읽어서, 이게 없으면 12:15 보관까지 채팅이 화면보다 하루 늦음) |
+| 08:30~ | 웹 서버(`water-monitor.service`) 안의 수집기 | 그날(가장 최근 분석일)의 주의·경고 가운데 원인 분석이 없는 것을 하나씩 자동으로 분석해 저장(`agent.auto_analyze`). 업무 요약이 열자마자 보여 주고 알림 메일에도 실림. 위 모델 갱신이 08:30보다 늦게 끝나면 끝난 뒤 1분 안에 시작. 기다리는 수집 작업이 없을 때만 돌고, 같은 항목은 두 번까지만 시도. `AUTO_ANALYSIS_ENABLED=false`로 끔 |
 | 00:15, 12:15, 14:00, 18:15 | `water-storage.timer` → `water-storage.sh` | 팀원 Object Storage 보관(`back/storage`): 바뀐 수집·모델 파일을 `hanwool-data/prod/`에 올림. 00:15·12:15·18:15는 아리수 상태 확인 15분 뒤라 채팅이 그 확인값을 바로 봄(08시 확인분은 위 `OnSuccess`가 올림). 화면용 스냅샷은 지금 버전만 남김. 운영 DB는 올리지 않음(채팅 읽기 키가 `prod/`를 읽으므로. DB는 03:30 백업 버킷에만). 웹 안의 자동 훅은 켜지 않음(아래 '함께 알아 둘 것') |
 
 ## 자동 배포 (GitHub → 서버)

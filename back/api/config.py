@@ -31,6 +31,8 @@ SMTP_PASS = os.getenv('SMTP_PASS', '')
 ALERT_FROM = os.getenv('ALERT_FROM', '') or SMTP_USER
 TODAY_OVERRIDE = os.getenv('TODAY_OVERRIDE', '').strip()
 COLLECTION_WORKER_ENABLED = os.getenv('COLLECTION_WORKER_ENABLED', 'true').lower() == 'true'
+# 매일 08:30부터 그날의 주의·경고를 자동으로 원인 분석해 둔다(agent.auto_analyze). 모델 호출 비용을 멈춰야 할 때 false로 끈다.
+AUTO_ANALYSIS_ENABLED = os.getenv('AUTO_ANALYSIS_ENABLED', 'true').lower() == 'true'
 # 일일 수집 계량기의 고객번호가 아리수 계정에 없을 때 수집이 대신 등록하며 보내는 '사용자와의 관계' 코드(1 본인 … 9 관리인, 10 기타).
 # 비우면(기본) 자동으로 등록하지 않는다. 아리수 고객번호등록 화면에서 사람이 고르던 값이라 코드가 정하지 않는다.
 # 켜면 다른 아리수 회원에게 등록된 번호는 그 연결을 해제하고 등록한다(한 계량기에 한 번, 감사 기록에 남음).

@@ -509,10 +509,10 @@ def anomalies(date: str | None = None, include_normal: bool = False, user=Depend
 def summary(date: str | None = None, user=Depends(auth.current_user)):
     scope = auth.office_scope(user)
     result = agent.daily_summary(checked_date(date or data_access.reference_date(scope)), scope)
-    with db.connect() as c:   # 저장된 원인 분석이 있는 항목을 알린다(화면이 '저장된 분석 보기'로 보인다)
+    with db.connect() as c:   # 저장된 원인 분석(08:30 자동 분석이나 누가 눌러 한 분석)을 함께 준다. 화면이 열자마자 보여 준다
         for item in result['items']:
-            saved = saved_analysis(c, item)
-            item['analysis_saved_at'] = saved['created_at'] if saved else None
+            saved = agent.saved_analysis(c, item)
+            item['saved_analysis'] = {'analysis': json.loads(saved['analysis']), 'saved': agent.saved_view(saved)} if saved else None
     return result
 
 
@@ -520,18 +520,6 @@ class Analyze(StrictModel):
     meter_id: str = Field(min_length=1, max_length=100)
     date: str | None = None
     refresh: bool = False   # 저장된 분석이 있어도 다시 분석한다
-
-
-def analysis_facts(item):
-    """원인 분석이 본 값. 판정·사용량·예측이 바뀌면 저장된 분석은 옛 값의 것이다."""
-    return json.dumps([item['심각도'], item['actual_ton'], item['predicted_ton']], ensure_ascii=False)
-
-
-def saved_analysis(c, item):
-    """그날 그 계량기의 저장된 원인 분석(분석한 사람 이름 포함). 없거나 값이 바뀌었으면 None. 실증: 다시 열 때마다 새 답이 나왔다."""
-    row = c.execute('SELECT a.*,u.name FROM cause_analyses a LEFT JOIN users u ON u.id=a.user_id WHERE a.meter_id=? AND a.date=?',
-                    (item['meter_id'], item['날짜'])).fetchone()
-    return row if row and row['facts'] == analysis_facts(item) else None
 
 
 def analysis_input(body, user):
@@ -557,11 +545,10 @@ def analyze(body: Analyze, user=Depends(auth.current_user)):
     if not body.refresh:
         # 같은 권한의 누가 열어도 같은 내용을 본다. 모델을 부르지 않으므로 횟수 제한에도 넣지 않는다.
         with db.connect() as c:
-            saved = saved_analysis(c, item)
+            saved = agent.saved_analysis(c, item)
         if saved:
             return {'meter_id': body.meter_id, '역명': item['역명'], '날짜': date, 'anomaly': item, 'calendar': data_access.calendar_info(date),
-                    'analysis': json.loads(saved['analysis']), 'generated_by': saved['generated_by'],
-                    'saved': {'at': saved['created_at'], 'by': saved['name'] or ''}}
+                    'analysis': json.loads(saved['analysis']), 'generated_by': saved['generated_by'], 'saved': agent.saved_view(saved)}
     if config.openai_ready():
         with db.connect() as c:
             c.execute('BEGIN IMMEDIATE')
@@ -569,12 +556,9 @@ def analyze(body: Analyze, user=Depends(auth.current_user)):
                 raise HTTPException(429, '원인 분석은 계정당 한 시간에 20회까지 요청할 수 있습니다.')
             db.audit(c, user['id'], 'analyze_attempt', body.meter_id + ':' + date)
     result = agent.analyze_cause(body.meter_id, date, auth.office_scope(user))
-    if result.get('generated_by', 'none') != 'none' and 'error' not in result.get('analysis', {'error': ''}):
-        now = db.now()
+    if agent.analysis_ok(result):
         with db.connect() as c:
-            c.execute('INSERT OR REPLACE INTO cause_analyses(meter_id,date,facts,analysis,generated_by,user_id,created_at) VALUES(?,?,?,?,?,?,?)',
-                      (body.meter_id, date, analysis_facts(result['anomaly']), json.dumps(result['analysis'], ensure_ascii=False), result['generated_by'], user['id'], now))
-        result['saved'] = {'at': now, 'by': user['name']}
+            result['saved'] = {'at': agent.save_analysis(c, result, user['id']), 'by': user['name'], 'auto': False}
     return result
 
 

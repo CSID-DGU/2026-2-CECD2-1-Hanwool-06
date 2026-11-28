@@ -13,7 +13,7 @@ from urllib.parse import unquote
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from pypdf import PdfReader
-from back.api import catalog, collection, config, data_access, db, main, mailer, manage, neighbors
+from back.api import agent, catalog, collection, config, data_access, db, main, mailer, manage, neighbors
 
 
 class ApplicationTest(unittest.TestCase):
@@ -1174,23 +1174,24 @@ class ApplicationTest(unittest.TestCase):
         service = Mock()
         service.responses.create.side_effect = lambda **kwargs: Mock(output_text=json.dumps({'primary_cause': next(answers)}, ensure_ascii=False))
         body = {'meter_id': '000000001', 'date': '2026-08-31'}
-        saved_item = lambda: next(item for item in self.client.get('/api/summary', params={'date': '2026-08-31'}).json()['items'] if item['meter_id'] == '000000001')
+        saved_item = lambda: next(item for item in self.client.get('/api/summary', params={'date': '2026-08-31'}).json()['items'] if item['meter_id'] == '000000001')['saved_analysis']
         with patch.object(config, 'OPENAI_API_KEY', 'mock'), patch.object(main.agent, 'OpenAI', return_value=service):
-            self.assertIsNone(saved_item()['analysis_saved_at'])
+            self.assertIsNone(saved_item())
             first = self.client.post('/api/analyze', json=body).json()
             self.assertEqual((first['analysis']['primary_cause'], first['saved']['by']), ('첫 분석입니다.', root['name']))
             # 같은 사업소의 다른 담당자가 열어도 같은 내용이고, 모델을 다시 부르지 않는다
             again = manager.post('/api/analyze', json=body).json()
             self.assertEqual((again['analysis'], again['saved'], again['generated_by']), (first['analysis'], first['saved'], first['generated_by']))
             self.assertEqual(service.responses.create.call_count, 1)
-            self.assertEqual(saved_item()['analysis_saved_at'], first['saved']['at'])   # 업무 요약이 저장된 분석이 있다고 알린다
+            self.assertEqual(saved_item(), {'analysis': first['analysis'], 'saved': first['saved']})   # 업무 요약이 저장된 분석을 함께 줘서 열자마자 보인다
+            self.assertEqual(first['saved']['auto'], False)
             # 다시 분석하면 새 결과로 바뀐다
             redo = manager.post('/api/analyze', json=body | {'refresh': True}).json()
             self.assertEqual((redo['analysis']['primary_cause'], redo['saved']['by']), ('다시 한 분석입니다.', '담당자'))
             self.assertEqual(self.client.post('/api/analyze', json=body).json()['analysis']['primary_cause'], '다시 한 분석입니다.')
             # 판정이나 사용량이 바뀌면 저장된 분석은 옛 값의 것이라 쓰지 않는다
             catalog.data_sources.return_value[1]['000000001'][0].update(actual=30, residual=20)
-            self.assertIsNone(saved_item()['analysis_saved_at'])
+            self.assertIsNone(saved_item())
             self.assertEqual(self.client.post('/api/analyze', json=body).json()['analysis']['primary_cause'], '값이 바뀐 뒤의 분석입니다.')
             self.assertEqual(service.responses.create.call_count, 3)
             # 실패한 분석은 저장하지 않고, 저장돼 있던 분석도 그대로 둔다
@@ -1224,6 +1225,50 @@ class ApplicationTest(unittest.TestCase):
                 self.client.post('/api/analyze', json={'meter_id': '000000001', 'refresh': True})   # 저장된 분석이 있어도 모델에 다시 보낸다
                 self.assertEqual(json.loads(service.responses.create.call_args.kwargs['input'])['facts']['역명'], shown)
         self.assertIn('facts.역명 그대로', service.responses.create.call_args.kwargs['instructions'])
+
+    def test_the_days_alerts_are_analyzed_on_their_own_after_0830(self):
+        # 사용자 요청(2026-11-29): 08시에 자료를 받으니 08:30에 그날의 주의·경고를 알아서 분석해 둔다. 업무 요약은 그 결과를 열자마자 보여 준다.
+        self.login()
+        service = Mock()
+        service.responses.create.side_effect = lambda **kwargs: Mock(output_text=json.dumps({'primary_cause': '자동 분석입니다.'}, ensure_ascii=False))
+        at = lambda hour, minute: datetime(2026, 9, 1, hour, minute, tzinfo=collection.KST)
+        saved = lambda: {i['meter_id']: i['saved_analysis'] for i in self.client.get('/api/summary').json()['items']}
+        with patch.object(main.agent, 'OpenAI', return_value=service):
+            self.assertIsNone(agent.auto_analyze(at(9, 0)))   # 분석 서비스 설정이 없으면 하지 않는다
+            with patch.object(config, 'OPENAI_API_KEY', 'mock'):
+                self.assertIsNone(agent.auto_analyze(at(8, 29)))   # 08:30 전에는 하지 않는다
+                with patch.object(config, 'AUTO_ANALYSIS_ENABLED', False):
+                    self.assertIsNone(agent.auto_analyze(at(9, 0)))   # 꺼 둘 수 있다
+                self.assertEqual(service.responses.create.call_count, 0)
+                first = agent.auto_analyze(at(8, 30))   # 한 번에 하나만 분석해 수집 작업을 오래 막지 않는다
+                self.assertEqual((first['date'], first['saved']), ('2026-08-31', True))
+                self.assertEqual(service.responses.create.call_count, 1)
+                second = agent.auto_analyze(at(8, 31))
+                self.assertEqual({first['meter_id'], second['meter_id']}, {'000000001', '000000002'})
+                self.assertIsNone(agent.auto_analyze(at(8, 32)))   # 다 했으면 더 부르지 않는다
+                self.assertEqual(service.responses.create.call_count, 2)
+                item = saved()['000000001']   # 자동 분석은 분석한 사람이 없다
+                self.assertEqual((item['analysis']['primary_cause'], item['saved']['by'], item['saved']['auto']), ('자동 분석입니다.', '', True))
+                # 사람이 다시 분석하면 그 사람의 결과로 바뀐다
+                redo = self.client.post('/api/analyze', json={'meter_id': '000000001', 'date': '2026-08-31', 'refresh': True}).json()
+                self.assertEqual((redo['saved']['auto'], saved()['000000001']['saved']['auto']), (False, False))
+                # 값이 바뀌어 저장된 분석이 옛 것이 되면 다시 분석하되, 같은 항목은 두 번까지만 시도한다(실패가 되풀이돼도 비용이 늘지 않게)
+                catalog.data_sources.return_value[1]['000000002'][0].update(actual=30, residual=20)
+                service.responses.create.side_effect = TimeoutError
+                self.assertEqual(agent.auto_analyze(at(9, 0)), {'meter_id': '000000002', 'date': '2026-08-31', 'saved': False})
+                self.assertIsNone(agent.auto_analyze(at(9, 5)))
+                self.assertEqual(service.responses.create.call_count, 4)
+        with db.connect() as c:   # 자동 분석은 계정 없이 기록되고, 계정별 한 시간 20회 제한과 따로 센다
+            self.assertEqual(c.execute("SELECT count(*) FROM audit_log WHERE action='analyze_auto' AND actor_id IS NULL").fetchone()[0], 3)
+            self.assertEqual(c.execute("SELECT count(*) FROM audit_log WHERE action='analyze_attempt'").fetchone()[0], 1)
+
+    def test_worker_runs_the_automatic_analysis_when_no_collection_is_waiting_and_survives_its_errors(self):
+        stop = Mock()
+        stop.is_set.side_effect = [False, False, True]
+        with patch.object(config, 'DATA_DIR', Path(self.temp.name) / 'runtime'), patch.object(collection, 'schedule_due', return_value=None), \
+                patch.object(collection.agent, 'auto_analyze', side_effect=RuntimeError('model down')) as auto:
+            collection.worker(stop)
+        auto.assert_called_once_with()
 
     def test_mail_names_the_station_the_way_the_screen_does(self):
         self.login()

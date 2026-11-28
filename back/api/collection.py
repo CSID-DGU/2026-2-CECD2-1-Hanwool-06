@@ -3,11 +3,12 @@ import fcntl
 import logging
 import os
 import threading
+import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from . import auth, catalog, config, db, mailer
+from . import agent, auth, catalog, config, db, mailer
 
 KST = ZoneInfo('Asia/Seoul')
 # Fixed daily run; COLLECTION_WORKER_ENABLED=false pauses it. Old 'collection_schedule' rows are ignored.
@@ -370,6 +371,7 @@ def worker(stop):
             return
         ensure_arisu_index()
         first_pass = True
+        next_auto = 0.0   # 자동 원인 분석을 다시 볼 시각(time.monotonic)
         while not stop.is_set():
             try:
                 with db.connect() as c:
@@ -393,6 +395,15 @@ def worker(stop):
                 # Once the day's automatic run has settled, upload one database backup (no-op when storage is disabled).
                 from back.storage.hooks import daily_maintenance
                 daily_maintenance()
+                # 기다리는 수집 작업이 없을 때, 그날의 주의·경고를 08:30부터 하나씩 자동으로 원인 분석해 둔다(업무 요약과 알림 메일이 쓴다).
+                # 할 것이 없거나 실패하면 1분 뒤에 다시 보고, 하나를 했으면 바로 다음 것을 본다. 분석이 실패해도 수집은 이어진다.
+                if time.monotonic() >= next_auto:
+                    next_auto = time.monotonic() + 60
+                    try:
+                        if agent.auto_analyze():
+                            next_auto = 0.0
+                    except Exception as exc:
+                        logger.warning('Automatic cause analysis failed (%s)', type(exc).__name__)
             except Exception as exc:
                 logger.error('Collection worker failed (%s)', type(exc).__name__)
             stop.wait(2)

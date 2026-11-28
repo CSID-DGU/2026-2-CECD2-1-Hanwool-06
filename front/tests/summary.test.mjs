@@ -128,16 +128,21 @@ test("a table sums only the picked rows", () => {
   assert.deepEqual(pickedSum(rows, new Set(["c"]), key, ["usage"]).totals, { usage: null });
 });
 
-// 원인 분석은 저장된다. 저장된 것이 있으면 그것을 열고, 결과를 본 뒤에 다시 누르면 새로 분석한다.
-import { causeAction } from "../src/summary.js";
-test("the cause button opens a saved analysis first and re-runs only after a result is shown", () => {
-  assert.deepEqual(causeAction(undefined, null), { label: "원인 분석", refresh: false });
-  assert.deepEqual(causeAction(undefined, "2026-11-20T05:03:00+00:00"), { label: "저장된 분석 보기", refresh: false });
-  assert.deepEqual(causeAction({ loading: true }, null), { label: "분석 중…", refresh: false });
-  assert.deepEqual(causeAction({ data: { primary_cause: "누수" } }, null), { label: "다시 분석", refresh: true });
+// 원인 분석은 저장된다. 저장된 것(매일 08:30의 자동 분석 포함)은 업무 요약을 열자마자 보이고, 결과가 보이는 동안 누르면 새로 분석한다.
+import { causeAction, savedCause } from "../src/summary.js";
+test("a saved analysis is shown at once, and the cause button re-runs only when a result is on screen", () => {
+  assert.deepEqual(causeAction(undefined), { label: "원인 분석", refresh: false });
+  assert.deepEqual(causeAction({ loading: true }), { label: "분석 중…", refresh: false });
+  assert.deepEqual(causeAction({ data: { primary_cause: "누수" } }), { label: "다시 분석", refresh: true });
   // 실패한 뒤 다시 누르는 것은 재시도다. 저장된 분석을 덮어쓰지 않는다.
-  assert.deepEqual(causeAction({ error: "연결 실패" }, null), { label: "다시 분석", refresh: false });
-  assert.deepEqual(causeAction({ data: { error: "서비스 준비 중" } }, null), { label: "다시 분석", refresh: false });
+  assert.deepEqual(causeAction({ error: "연결 실패" }), { label: "다시 분석", refresh: false });
+  assert.deepEqual(causeAction({ data: { error: "서비스 준비 중" } }), { label: "다시 분석", refresh: false });
+  // 업무 요약이 함께 준 저장된 분석: 원인 한 줄만 펼쳐 보이고(compact), 버튼은 "다시 분석"이다
+  const saved = { analysis: { primary_cause: "누수" }, saved: { at: "2026-11-29T23:31:00+00:00", by: "", auto: true } };
+  const cause = savedCause({ saved_analysis: saved });
+  assert.deepEqual(cause, { data: saved.analysis, saved: saved.saved, compact: true });
+  assert.deepEqual(causeAction(cause), { label: "다시 분석", refresh: true });
+  assert.equal(savedCause({ saved_analysis: null }), undefined);
 });
 
 // 화면 조각을 실제로 그려 확인한다(상세 화면 테스트와 같은 방식).

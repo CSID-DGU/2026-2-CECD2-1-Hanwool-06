@@ -24,11 +24,18 @@ export function testMailChoices(summary) {
 }
 
 // 원인 분석 버튼의 글자와, 누르면 저장된 분석을 두고 새로 분석할지(refresh).
-// cause: 이 창에서 받은 분석 상태({ loading } | { data } | { error }), savedAt: 서버에 저장된 분석의 시각(업무 요약 항목의 analysis_saved_at).
-// 결과를 본 뒤에 누르는 "다시 분석"만 새로 분석한다. 실패한 뒤에 누르는 것은 재시도라 저장된 분석을 덮어쓰지 않는다.
-export function causeAction(cause, savedAt) {
+// cause: 이 항목의 분석 상태({ loading } | { data } | { error }). 저장된 분석이 있으면 창을 열 때부터 data로 들어와 있다(savedCause).
+// 결과가 보이는 동안 누르는 "다시 분석"만 새로 분석한다. 실패한 뒤에 누르는 것은 재시도라 저장된 분석을 덮어쓰지 않는다.
+export function causeAction(cause) {
   if (cause?.loading) return { label: "분석 중…", refresh: false };
-  return { label: cause ? "다시 분석" : savedAt ? "저장된 분석 보기" : "원인 분석", refresh: Boolean(cause?.data && !cause.data.error) };
+  return { label: cause ? "다시 분석" : "원인 분석", refresh: Boolean(cause?.data && !cause.data.error) };
+}
+
+// 업무 요약이 함께 준 저장된 분석(매일 08:30의 자동 분석이나 누가 눌러 한 분석)을 화면의 분석 상태로 바꾼다. 없으면 undefined.
+// compact: 누르지 않아도 보이는 것이라 원인 한 줄만 펼치고 근거와 확인할 것은 접어 둔다.
+export function savedCause(item) {
+  const saved = item?.saved_analysis;
+  return saved?.analysis ? { data: saved.analysis, saved: saved.saved, compact: true } : undefined;
 }
 
 // 아리수 카드가 누수위험 주의·경고이거나 계량기 장애인 계량기(경고, 주의, 장애 순). 일일 위험도와 다른 지표라 업무 요약에서 따로 보인다.

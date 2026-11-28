@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { analyzeCause, getSummary, sendAlert } from "../api.js";
 import { detailHref, ton, signedPct, SEVERITY_TONE } from "../pages/Detail/data.js";
-import { arisuAlerts, causeAction, mailResult, withLine } from "../summary.js";
+import { arisuAlerts, causeAction, mailResult, savedCause, withLine } from "../summary.js";
 import { collectionTime } from "../collection.js";
 import RiskBadge from "../pages/Dashboard/components/RiskBadge.jsx";
 import "./agent.css";
@@ -112,9 +112,10 @@ const dataReason = (item) => item.reason === "값 그대로" ? `원격검침 값
   : item.reason === "다시 움직인 첫날" ? "원격검침 값이 다시 움직인 첫날이라" : "관측값에 오류가 있어";
 
 function AnomalyItem({ item, date, tasks, onClose }) {
-  const cause = tasks.causes[taskKey(item.meter_id, date)];
+  // 이 창에서 받은 분석이 없으면 서버에 저장된 분석(08:30 자동 분석 포함)을 바로 보인다.
+  const cause = tasks.causes[taskKey(item.meter_id, date)] ?? savedCause(item);
   const mail = tasks.mails[taskKey(item.meter_id, date)];
-  const action = causeAction(cause, item.analysis_saved_at);
+  const action = causeAction(cause);
   const dataError = item.likely_data_error || item.심각도 === "자료 확인";
   const tone = dataError ? "unknown" : SEVERITY_TONE[item.심각도] || "unknown";
   function alert() {
@@ -147,40 +148,26 @@ function CauseResult({ cause }) {
   const a = cause.data || {};
   if (a.error) return <p className="form-error">{a.error}</p>;
   const steps = Array.isArray(a.recommendation) ? a.recommendation : a.recommendation ? [a.recommendation] : [];
+  const detail = <>
+    {a.reasons?.length ? <><p className="ag-cause-label">근거</p><ul>{a.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul></> : null}
+    {a.events?.length ? <><p className="ag-cause-label">관련 정보</p><ul>{a.events.map((e, i) => {
+      const url = extractUrl(e.source);
+      return <li key={i}>{url ? <a href={url} target="_blank" rel="noreferrer">{e.title || url}</a> : e.title || e.source}{e.date ? ` (${e.date})` : ""}</li>;
+    })}</ul></> : null}
+    {steps.length ? <><p className="ag-cause-label">현장에서 먼저 확인할 것</p><ol>{steps.map((s, i) => <li key={i}>{s}</li>)}</ol></> : null}
+  </>;
+  const hasDetail = Boolean(a.reasons?.length || a.events?.length || steps.length);
+  // 분석은 저장돼, 같은 권한의 담당자가 다시 열어도 같은 내용을 본다(실증: 열 때마다 답이 달랐다). 매일 08:30에는 자동으로 분석해 둔다.
+  const who = cause.saved && `${collectionTime(cause.saved.at)}${cause.saved.auto ? "에 자동으로" : cause.saved.by ? ` ${cause.saved.by} 님이` : "에"}`;
   return (
     <div className="ag-cause">
       <p><strong>{a.primary_cause}</strong>{a.confidence ? ` (확신도 ${a.confidence})` : ""}</p>
-      {a.reasons?.length ? (
-        <>
-          <p className="ag-cause-label">근거</p>
-          <ul>{a.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
-        </>
-      ) : null}
-      {a.events?.length ? (
-        <>
-          <p className="ag-cause-label">관련 정보</p>
-          <ul>
-            {a.events.map((e, i) => {
-              const url = extractUrl(e.source);
-              return (
-                <li key={i}>
-                  {url ? <a href={url} target="_blank" rel="noreferrer">{e.title || url}</a> : e.title || e.source}
-                  {e.date ? ` (${e.date})` : ""}
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      ) : null}
-      {steps.length ? (
-        <>
-          <p className="ag-cause-label">현장에서 먼저 확인할 것</p>
-          <ol>{steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
-        </>
-      ) : null}
-      <p className="form-hint">AI가 추정한 내용입니다. 실제 원인은 현장에서 확인하세요.</p>
-      {/* 분석은 저장돼, 같은 권한의 담당자가 다시 열어도 같은 내용을 본다(실증: 열 때마다 답이 달랐다) */}
-      {cause.saved && <p className="form-hint">{collectionTime(cause.saved.at)}{cause.saved.by ? ` ${cause.saved.by} 님이` : "에"} 분석해 저장한 결과입니다. 다시 분석을 누르면 새 결과로 바뀝니다.</p>}
+      {/* 창을 열 때부터 보이는 저장된 분석은 원인 한 줄만 펼치고, 눌러서 받은 결과는 모두 펼친다 */}
+      {cause.compact ? hasDetail && <details><summary>근거와 현장에서 확인할 것</summary>{detail}</details> : detail}
+      {cause.compact ? <p className="form-hint">{who} 분석한 AI 추정입니다. 실제 원인은 현장에서 확인하세요.</p> : <>
+        <p className="form-hint">AI가 추정한 내용입니다. 실제 원인은 현장에서 확인하세요.</p>
+        {cause.saved && <p className="form-hint">{who} 분석해 저장한 결과입니다. 다시 분석을 누르면 새 결과로 바뀝니다.</p>}
+      </>}
     </div>
   );
 }

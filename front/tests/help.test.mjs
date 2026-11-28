@@ -50,7 +50,7 @@ test("help states the current rules of the screens, not the old ones", () => {
   assert.match(all, /\+73\.3%/);            // 비율은 부호와 소수 첫째 자리
   assert.match(all, /지난 대화/);            // 물샘이 대화는 계정에 남는다
   assert.match(all, /묶는 단위/);            // 통계의 역·계량기 단위
-  assert.match(all, /저장된 분석 보기/);      // 원인 분석은 저장된다
+  assert.match(all, /매일 08:30부터 그날의 주의·경고를 자동으로 분석/);   // 원인 분석은 자동으로 해 두고 저장된다
   assert.match(all, /시간대별/);              // 실증(동묘): 심야 사용량을 물었다. 하루 단위만 있다는 것을 알린다
   assert.match(all, /입금전용계좌/);          // 청구서에 입금계좌가 나온다
   assert.match(all, /상위 3%/);               // 실증(태릉): 정상 범위와 판정 기준을 물었다
@@ -60,7 +60,7 @@ test("help states the current rules of the screens, not the old ones", () => {
   assert.match(all, /선택한 N개 합계/);                 // 합계 줄은 고른 행만 더한다
   assert.match(all, /모두 삭제/);                       // 지난 대화는 30일을 기다리지 않고 바로 지울 수 있다
   assert.match(all, /최근 5년 동월 요금/);              // 청구서의 비교 그래프
-  assert.doesNotMatch(all, /최근 13개월|보이는 행 전체의 합계|청구월별 평균|바꾼 까닭/);   // 바뀌기 전의 문장
+  assert.doesNotMatch(all, /최근 13개월|보이는 행 전체의 합계|청구월별 평균|바꾼 까닭|저장된 분석 보기|일일 사용량 합계:/);   // 바뀌기 전의 문장
   assert.doesNotMatch(all, /로그아웃하면 화면의 대화가 지워집니다\./);   // 설명서의 옛 문장
 });
 

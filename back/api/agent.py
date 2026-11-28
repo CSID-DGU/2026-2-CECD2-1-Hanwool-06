@@ -1,10 +1,17 @@
 """Facts come from the scoped snapshot; optional AI only suggests causes."""
 import json
 import logging
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from openai import OpenAI
-from . import catalog, config, data_access
+from . import catalog, config, data_access, db
 
 logger = logging.getLogger(__name__)
+KST = ZoneInfo('Asia/Seoul')
+# 자동 원인 분석: 08:00 수집과 08:05 모델 갱신 뒤인 08:30부터. 그때 갱신이 덜 끝났으면 끝난 뒤의 확인 때 분석한다.
+AUTO_AT = (8, 30)
+AUTO_ATTEMPTS = 2       # 같은 계량기·날짜를 자동으로 분석해 보는 횟수(실패가 되풀이돼도 비용이 늘지 않게)
+AUTO_DAILY_LIMIT = 40   # ponytail: 하루 자동 분석 시도의 상한. 주의·경고가 이보다 많은 날은 나머지를 화면에서 눌러 분석한다.
 
 
 def daily_summary(date=None, office_ids=None):
@@ -87,3 +94,64 @@ def analyze_cause(meter_id, date=None, office_ids=None):
     except Exception as exc:
         logger.warning('External analysis failed (%s)', type(exc).__name__)
         return {**result, 'analysis': {'error': '원인 분석 서비스에서 답변을 받지 못했습니다. 잠시 후 다시 시도하고 계속되면 서비스 운영 담당자에게 문의하세요.'}, 'generated_by': 'none'}
+
+
+def analysis_facts(item):
+    """원인 분석이 본 값. 판정·사용량·예측이 바뀌면 저장된 분석은 옛 값의 것이다."""
+    return json.dumps([item['심각도'], item['actual_ton'], item['predicted_ton']], ensure_ascii=False)
+
+
+def saved_analysis(c, item):
+    """그날 그 계량기의 저장된 원인 분석(분석한 사람 이름 포함). 없거나 값이 바뀌었으면 None. 실증: 다시 열 때마다 새 답이 나왔다."""
+    row = c.execute('SELECT a.*,u.name FROM cause_analyses a LEFT JOIN users u ON u.id=a.user_id WHERE a.meter_id=? AND a.date=?',
+                    (item['meter_id'], item['날짜'])).fetchone()
+    return row if row and row['facts'] == analysis_facts(item) else None
+
+
+def saved_view(saved):
+    """화면에 주는 저장 정보: 언제, 누가(자동 분석이면 auto)."""
+    return {'at': saved['created_at'], 'by': saved['name'] or '', 'auto': saved['user_id'] is None}
+
+
+def analysis_ok(result):
+    return result.get('generated_by', 'none') != 'none' and 'error' not in result.get('analysis', {'error': ''})
+
+
+def save_analysis(c, result, user_id=None):
+    """성공한 분석을 그날 그 계량기의 분석으로 저장한다(있던 것은 바꾼다). user_id가 없으면 자동 분석이다. 저장 시각을 돌려준다."""
+    now = db.now()
+    c.execute('INSERT OR REPLACE INTO cause_analyses(meter_id,date,facts,analysis,generated_by,user_id,created_at) VALUES(?,?,?,?,?,?,?)',
+              (result['meter_id'], result['날짜'], analysis_facts(result['anomaly']), json.dumps(result['analysis'], ensure_ascii=False),
+               result['generated_by'], user_id, now))
+    return now
+
+
+def auto_analyze(current=None):
+    """가장 최근 분석일의 주의·경고 가운데 저장된 분석이 없는 것 하나를 분석해 저장한다. 수집기가 08:30(KST)부터 쉬는 틈에 부른다.
+
+    업무 요약은 저장된 분석을 열자마자 보여 주고 알림 메일도 함께 싣는다. 한 번에 하나만 해서 수집 작업을 오래 막지 않는다.
+    할 것이 없으면 None, 했으면 {'meter_id', 'date', 'saved'}를 돌려준다."""
+    current = current or datetime.now(KST)
+    if (current.hour, current.minute) < AUTO_AT or not config.AUTO_ANALYSIS_ENABLED or not config.openai_ready():
+        return None
+    date = data_access.reference_date()
+    items = [item for item in data_access.anomalies_on(date) if item['심각도'] in ('주의', '경고') and not item['likely_data_error']]
+    day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec='seconds')
+    with db.connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if c.execute("SELECT count(*) FROM audit_log WHERE action='analyze_auto' AND created_at>=?", (day_ago,)).fetchone()[0] >= AUTO_DAILY_LIMIT:
+            return None
+        for item in items:
+            target = f"{item['meter_id']}:{date}"
+            tried = c.execute("SELECT count(*) FROM audit_log WHERE action='analyze_auto' AND target=?", (target,)).fetchone()[0]
+            if tried < AUTO_ATTEMPTS and not saved_analysis(c, item):
+                db.audit(c, None, 'analyze_auto', target)   # 부르기 전에 적는다: 도중에 멈춰도 같은 항목을 끝없이 다시 부르지 않는다
+                break
+        else:
+            return None
+    result = analyze_cause(item['meter_id'], date)
+    saved = analysis_ok(result)
+    if saved:
+        with db.connect() as c:
+            save_analysis(c, result)
+    return {'meter_id': item['meter_id'], 'date': date, 'saved': saved}

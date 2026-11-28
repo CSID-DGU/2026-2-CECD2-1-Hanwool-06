@@ -25,3 +25,6 @@
 .ag-cause ol { color: var(--text); }
 .ag-cause .ag-cause-label { margin: 8px 0 4px; font-weight: 600; }
 .ag-cause a { color: var(--brand); text-decoration: underline; }
+.ag-cause details { margin: 0 0 6px; }
+.ag-cause summary { width: fit-content; color: var(--sub); font-weight: 600; cursor: pointer; }
+.ag-cause details[open] summary { margin-bottom: 6px; }
