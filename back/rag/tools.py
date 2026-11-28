@@ -242,6 +242,11 @@ class ChatTools:
                 'label': self._clean(meter['display_name']), 'line': meter['line'],
                 'purpose': self._clean(meter['purpose']), 'office': self._clean(meter['office_name'])}
 
+    def pin(self, meter_id):
+        """서버가 고른 계량기 하나(사용자가 고객번호로 지정한 것)의 별칭과 표시 정보. 권한 범위에 없으면 None."""
+        meter = next((m for m in self._meters() if m['id'] == meter_id), None)
+        return self._meter_info(meter) if meter else None
+
     def _matching(self, query, line=None, *, partial=True):
         query = _normalize(query)
         if not query:

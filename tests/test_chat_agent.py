@@ -573,6 +573,68 @@ class ChatAgentTest(unittest.TestCase):
         result = self.run_agent('사용량은 왜 늘었어?')
         self.assertEqual([source['id'] for source in result['sources']], ['s1'])
 
+    PIN = {'meter_ref': 'm1', 'station': '동부역', 'label': '동부역 화장실', 'line': '2', 'purpose': '', 'office': 'east'}
+
+    def test_a_customer_number_pins_its_meter_for_every_lookup(self):
+        self.kit.pin = Mock(return_value=dict(self.PIN))
+        meter = {'id': 'secret-meter', 'station_name': '동부역', 'customer_number': '000000071'}
+        self.responses = [response(route(station='동부5역', line='5')),   # 사용자가 적은 이름과 호선은 틀릴 수 있다
+                          response(output=[tool(arguments={'station': '동부5역', 'line': '5', 'date': '2026-08-31'})]), response(answer())]
+        with patch.object(chat_agent, '_customer_meter', return_value=meter) as lookup:
+            result, context = chat_agent._run(self.client, '동부5역(고객번호 000000071)의 2026-08-31 사용량은?', self.conversation, time.monotonic() + 55)
+        lookup.assert_called_once_with(['east'], '000000071')
+        self.kit.pin.assert_called_once_with('secret-meter')
+        self.assertEqual(self.kit.execute.call_args.args, ('get_station_status', {'meter_ref': 'm1', 'station': '동부역', 'line': None, 'date': '2026-08-31'}))
+        self.assertNotIn('000000071', json.dumps(self.sent, ensure_ascii=False))
+        self.assertIn('[고객번호]', self.sent[0]['input'])
+        payload = json.loads(self.sent[1]['input'][0]['content'])
+        self.assertEqual((payload['pinned_meter'], payload['route']['stations'], payload['route']['line']), (self.PIN, ['동부역'], None))
+        self.assertIn('고객번호로 지정한 동부역 화장실 계량기만 조회했습니다', result['answer'])
+        self.assertEqual(context['pin'], 'secret-meter')
+
+    def test_a_customer_number_alone_asks_for_the_current_state_of_that_meter(self):
+        self.kit.pin = Mock(return_value=dict(self.PIN))
+        self.responses = [response(route(domain='UNCLEAR', intent='UNKNOWN', station=None, date=None)),
+                          response(output=[tool(arguments={'station': None, 'date': None})]), response(answer())]
+        with patch.object(chat_agent, '_customer_meter', return_value={'id': 'secret-meter', 'station_name': '동부역'}):
+            result = self.run_agent('000000071')
+        self.assertEqual((result['domain'], result['intent']), ('IN_SCOPE', 'STATION_STATUS'))
+        self.assertEqual(self.kit.execute.call_args.args[1]['meter_ref'], 'm1')
+
+    def test_an_unknown_customer_number_or_two_numbers_are_answered_without_any_lookup(self):
+        self.responses = [response(route(station=None))]
+        with patch.object(chat_agent, '_customer_meter', return_value=None):
+            result = self.run_agent('고객번호 000999999 사용량 알려줘')
+        self.assertIn('담당 범위에서 찾지 못했습니다', result['answer'])
+        self.responses = [response(route(station=None))]
+        with patch.object(chat_agent, '_customer_meter') as lookup:
+            result = self.run_agent('000000071과 000000072를 비교해줘')
+        self.assertIn('한 번에 하나', result['answer'])
+        lookup.assert_not_called()
+        self.tool_class.assert_not_called()
+        self.assertEqual(len(self.sent), 2)   # 분류 두 번뿐, 답을 만드는 호출은 없다
+        for number in ('000999999', '000000071', '000000072'):
+            self.assertNotIn(number, json.dumps(self.sent, ensure_ascii=False))
+
+    def test_a_followup_keeps_the_pinned_meter_until_the_station_is_named_again(self):
+        self.kit.pin = Mock(return_value=dict(self.PIN))
+        self.conversation['context'].update(stations=['동부역'], line=None, pin='secret-meter')
+        self.conversation['context'].pop('station')
+        self.responses = [response(route()), response(output=[tool()]), response(answer())]
+        result, context = chat_agent._run(self.client, '그날 판정은?', self.conversation, time.monotonic() + 55)
+        self.kit.pin.assert_called_once_with('secret-meter')
+        self.assertEqual(self.kit.execute.call_args.args[1]['meter_ref'], 'm1')
+        self.assertIn('고객번호로 지정한 동부역 화장실 계량기만 조회했습니다', result['answer'])
+        self.assertEqual(context['pin'], 'secret-meter')
+        # 역 이름을 다시 적으면 역 전체로 돌아간다
+        self.kit.pin.reset_mock()
+        self.responses = [response(route()), response(output=[tool()]), response(answer())]
+        result, context = chat_agent._run(self.client, '동부역 현황은?', self.conversation, time.monotonic() + 55)
+        self.kit.pin.assert_not_called()
+        self.assertIsNone(self.kit.execute.call_args.args[1]['meter_ref'])
+        self.assertNotIn('고객번호로 지정한', result['answer'])
+        self.assertNotIn('pin', context)
+
     def test_arisu_followup_survives_naming_a_station_after_an_overview(self):
         # 태릉의 실제 대화: "아리수 누수위험은 어때?"(역 지정 없음) 뒤에 "사가정역은 왜 주의야?".
         # 역이 정해지면 문맥은 새로 시작하지만, 직전 답이 아리수 값이었다는 것은 이어져야 한다.

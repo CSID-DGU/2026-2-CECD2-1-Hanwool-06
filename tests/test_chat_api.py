@@ -248,6 +248,60 @@ class ChatApiTest(unittest.TestCase):
             context = json.loads(c.execute('SELECT context FROM chat_conversations').fetchone()[0])
             self.assertEqual(context['date'], '2026-08-30')
 
+    def test_a_typed_customer_number_pins_that_meter_and_stays_out_of_the_model_and_the_stored_history(self):
+        # 실증(동대문): "을지로4가5역(고객번호 000000071)의 사용량"에 역과 날짜를 다시 물었다. 고객번호는 서버가 담당 범위의 계량기로 바꾼다.
+        self.run_patch.stop()
+        with db.connect() as c:
+            c.execute("UPDATE meters SET daily_enabled=1, customer_number='000000071'")
+            c.execute("""INSERT INTO meters(id,provider,customer_number,station_id,office_id,display_name,daily_enabled,created_at,updated_at)
+                         VALUES('other-meter','arisu','000000072','station','east','동부역 화장실',1,?,?)""", (db.now(), db.now()))
+            c.execute("INSERT INTO stations VALUES('station-w','서부역',NULL,NULL)")
+            c.execute("""INSERT INTO meters(id,provider,customer_number,station_id,office_id,display_name,daily_enabled,created_at,updated_at)
+                         VALUES('west-meter','arisu','000999999','station-w','west','서부역',1,?,?)""", (db.now(), db.now()))
+        day = lambda actual, severity, date='2026-08-31': {'date': date, 'actual': actual, 'pred': 10, 'residual': actual - 10, 'severity': severity}
+        snapshot = {'version': 'remote-version', 'manifest': {'generated_at': '2026-09-01T00:00:00Z'},
+                    'daily': {number: {'usage': [{'date': '2026-08-31', 'value': value}], 'ridership': []} for number, value in (('000000071', 7), ('000000072', 3))},
+                    'risk': {'000000071': [day(7, '경고'), day(15, '주의', '2026-08-30')], '000000072': [day(3, '정상'), day(4, '정상', '2026-08-30')]}}
+        store = Mock()
+        store.snapshot.return_value = snapshot
+        sent = []
+        def model_response(station, date, text):
+            classified = {'domain': 'IN_SCOPE', 'intent': 'STATION_STATUS', 'stations': [station], 'line': None, 'date': date,
+                          'start_date': None, 'end_date': None, 'needs_clarification': False}
+            call = {'type': 'function_call', 'name': 'get_station_status', 'call_id': 'call_status',
+                    'arguments': json.dumps({'station': station, 'meter_ref': None, 'line': None, 'date': date})}   # 모델은 역 전체를 조회하려 한다
+            return [SimpleNamespace(output_text=json.dumps(classified), output=[], status='completed'),
+                    SimpleNamespace(output_text='', output=[call], status='completed'),
+                    SimpleNamespace(output_text=json.dumps({'answer': text, 'source_ids': ['s1'], 'is_hypothesis': False}), output=[], status='completed')]
+        replies = model_response('동부5역', '2026-08-31', '사용량은 7톤이며 경고입니다.') + model_response('동부역', '2026-08-30', '사용량은 15톤이며 주의입니다.')
+        def create(**kwargs):
+            sent.append(json.loads(json.dumps(kwargs)))
+            return replies.pop(0)
+        chat_agent.OpenAI.return_value.responses.create.side_effect = create
+        with patch('back.rag.tools.RemoteStore', return_value=store):
+            first = self.post('동부5역(고객번호 000000071)의 2026-08-31 사용량 알려줘')
+            self.assertEqual(first.status_code, 200, first.text)
+            self.assertIn('7톤', first.json()['answer'])
+            self.assertIn('고객번호로 지정한 동부역 계량기만 조회했습니다', first.json()['answer'])
+            self.assertEqual([source['meter_id'] for source in first.json()['sources']], ['private-meter'])   # 같은 역의 다른 계량기는 넣지 않는다
+            # 역 이름 없이 잇는 질문은 지정한 계량기를 유지한다
+            second = self.post('전날은?', first.json()['conversation_id'])
+            self.assertEqual(second.status_code, 200, second.text)
+            self.assertIn('15톤', second.json()['answer'])
+            self.assertEqual([(source['meter_id'], source['date']) for source in second.json()['sources']], [('private-meter', '2026-08-30')])
+            # 담당 범위 밖의 번호는 없는 번호와 같은 답을 받고, 조회도 하지 않는다
+            replies.extend(model_response('서부역', None, '쓰이지 않는 답')[:1])
+            outside = self.post('고객번호 000999999 사용량 알려줘')
+            self.assertIn('담당 범위에서 찾지 못했습니다', outside.json()['answer'])
+            self.assertEqual((outside.json()['sources'], replies), ([], []))
+        for private in ('000000071', '000999999', 'private-meter'):
+            self.assertNotIn(private, json.dumps(sent, ensure_ascii=False))
+        self.assertIn('[고객번호]', json.dumps(sent[0], ensure_ascii=False))
+        with db.connect() as c:
+            stored = ' '.join(row[0] for row in c.execute('SELECT messages FROM chat_conversations'))
+        self.assertNotIn('000000071', stored)
+        self.assertNotIn('000999999', stored)
+
     def test_recent_anomalies_need_no_station_or_date_and_use_remote_scoped_latest_day(self):
         self.run_patch.stop()
         with db.connect() as c:
