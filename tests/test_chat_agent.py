@@ -573,6 +573,63 @@ class ChatAgentTest(unittest.TestCase):
         result = self.run_agent('사용량은 왜 늘었어?')
         self.assertEqual([source['id'] for source in result['sources']], ['s1'])
 
+    BILL_ARGS = {'meter_ref': None, 'station': None, 'line': None, 'office': '태릉영업사업소', 'start_month': '2026-08', 'end_month': '2026-10'}
+
+    def billing_kit(self):
+        month = lambda number, won: {'month': f'2026-{number:02d}', 'month_label': f'2026년 {number}월', 'billed_won': won,
+                                     'billed_usage_ton': None, 'bill_count': 23 if won else 0, 'summary_bill_count': 0}
+        facts = {'scope': {'label': '태릉영업사업소', 'meter_count': 23}, 'basis': '청구월 기준 합계.', 'month_count': 3,
+                 'months': [month(8, 1100000.0), month(9, None), month(10, 1234560.0)],
+                 'total': {'billed_won': 2334560.0, 'billed_usage_ton': None, 'bill_count': 46, 'summary_bill_count': 0, 'billed_month_count': 2},
+                 'comparison': {'from_month_label': '2026년 8월', 'to_month_label': '2026년 10월', 'from_billed_won': 1100000.0, 'to_billed_won': 1234560.0,
+                                'change_won': 134560.0, 'change_won_magnitude': 134560.0, 'change_direction': '증가',
+                                'change_percent': 12.2, 'change_percent_magnitude': 12.2, 'change_percent_text': '+12.2%'}}
+        self.kit.sources = [{'id': 's1', 'label': '태릉영업사업소 청구 요금 2026-08~2026-10', 'kind': 'bill', 'meter_id': None, 'date': None,
+                             'href': None, 'summary': '2026년 8월 1,100,000원, 2026년 10월 1,234,560원 (+12.2%)'}]
+        self.kit.evidence = {'s1': facts}
+        self.kit.execute = Mock(return_value=facts | {'source_id': 's1'})
+        self.conversation['context'] = {}
+        self.kit.context = self.conversation['context']
+
+    def test_a_billing_question_compares_two_billed_months_of_an_office(self):
+        # 실증(태릉): "태릉영업사업소의 10월 수도요금과 8월 수도요금 전체 총계 비교해줘"에 "활성 역·계량기를 찾지 못했습니다"가 나왔다.
+        self.billing_kit()
+        text = ('태릉영업사업소의 2026년 10월 청구 요금은 1,234,560원으로 2026년 8월 1,100,000원보다 134,560원(+12.2%) 많습니다. '
+                '청구월 기준이며 납부금액이 없는 청구서는 부과금액으로 계산했습니다.')
+        self.responses = [response(route(intent='BILLING', station=None, date=None)),
+                          response(output=[tool('get_billing', self.BILL_ARGS)]), response(answer(answer=text))]
+        with patch.object(chat_agent, 'today', return_value=date(2026, 11, 20)):
+            result = self.run_agent('태릉영업사업소의 10월 수도요금과 8월 수도요금 전체 총계 비교해줘')
+        self.assertEqual((result['answer'], result['intent'], [source['kind'] for source in result['sources']]), (text, 'BILLING', ['bill']))
+        self.kit.execute.assert_called_once_with('get_billing', self.BILL_ARGS)
+        self.assertEqual({schema['name'] for schema in self.sent[1]['tools']}, {'resolve_station', 'get_billing'})
+        self.assertEqual(json.loads(self.sent[1]['input'][0]['content'])['today'], '2026-11-20')   # 연도 없는 달을 풀 기준
+        self.assertEqual(chat_agent.TOOL_STAGES['get_billing'], 'bill')
+
+    def test_an_amount_after_a_month_is_not_read_as_a_day(self):
+        # "2026년 8월 1,100,000원"의 1을 날짜로 읽으면 요금 답이 근거 없는 날짜(2026-08-01)로 거부된다.
+        self.assertEqual(chat_agent._iso_dates('2026년 8월 1,100,000원, 2026년 10월 12,500원'), '2026년 8월 1,100,000원, 2026년 10월 12,500원')
+        self.assertEqual(chat_agent._iso_dates('2026년 8월 1일, 2026.10.21 3건, 2026/10/21'), '2026-08-01, 2026-10-21 3건, 2026-10-21')
+
+    def test_a_billing_answer_may_not_invent_amounts_or_judge_them(self):
+        self.billing_kit()
+        classified = chat_agent.Route(**route(intent='BILLING', station=None, date=None))
+        check = lambda text: chat_agent._validated_answer(json.dumps(answer(answer=text)), self.kit, classified)
+        self.assertEqual(check('2026년 10월 청구 요금은 1,234,560원입니다.')[0], '2026년 10월 청구 요금은 1,234,560원입니다.')
+        for invented in ('2026년 10월 청구 요금은 약 123만 원입니다.', '두 달의 평균은 1,167,280원입니다.', '2026년 10월 요금 1,234,560원은 정상입니다.'):
+            with self.subTest(invented=invented), self.assertRaises(ValueError):
+                check(invented)
+
+    def test_a_billing_question_about_an_unknown_office_or_an_empty_scope_says_so(self):
+        for code, expected in [('office_not_found', '그 사업소를 찾지 못했습니다'), ('no_bills', '청구서가 없습니다')]:
+            with self.subTest(code=code):
+                self.billing_kit()
+                self.kit.sources, self.kit.evidence = [], {}
+                self.kit.execute = Mock(return_value={'error': '조회하지 못했습니다.', 'code': code})
+                self.responses = [response(route(intent='BILLING', station=None, date=None)),
+                                  response(output=[tool('get_billing', self.BILL_ARGS)]), response(answer())]
+                self.assertIn(expected, self.run_agent('태릉영업사업소 10월 수도요금 알려줘')['answer'])
+
     PIN = {'meter_ref': 'm1', 'station': '동부역', 'label': '동부역 화장실', 'line': '2', 'purpose': '', 'office': 'east'}
 
     def test_a_customer_number_pins_its_meter_for_every_lookup(self):

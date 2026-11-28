@@ -15,6 +15,7 @@ const CHAT_STAGES = {
   station: "역 확인 중…",
   data: "사용량·판정 자료 검색 중…",
   arisu: "아리수 원격검침 확인 중…",
+  bill: "청구서 확인 중…",
   docs: "점검 문서 검색 중…",
   web: "웹 검색 중…",
   compare: "자료 비교·답변 구성 중…",

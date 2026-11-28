@@ -378,6 +378,63 @@ class ChatToolsTest(unittest.TestCase):
         self.assertLess(len(json.dumps(status, ensure_ascii=False).encode()), 32000)
         self.assertEqual(self.tools.evidence[status['summary']['source_id']]['total_ton'], 1098)
 
+    def billing(self, tools=None, **changes):
+        return (tools or self.tools).execute('get_billing', {'meter_ref': None, 'station': None, 'line': None, 'office': None,
+                                                              'start_month': None, 'end_month': None, **changes})
+
+    def add_bills(self):
+        with db.connect() as c:
+            for meter, period, paid, usage in [('000000001', '2026-08', 100000, 30), ('000000003', '2026-08', 50000, 10), ('000000007', '2026-08', 7000, 1),
+                                               ('000000001', '2026-10', 120000, 36), ('000000003', '2026-10', 48300, 9),
+                                               ('000000002', '2026-10', 999999, 99), ('000000006', '2026-10', 888888, 88)]:   # 서부(권한 밖), 삭제된 계량기
+                c.execute('INSERT INTO bills(id,meter_id,period,gubun,payload,source) VALUES(?,?,?,?,?,?)',
+                          (f'{meter}:{period}:정기분', meter, period, '정기분', json.dumps({'ym': period, '사용량': usage, '납부금액': paid}), 'test'))
+
+    def test_billing_compares_the_first_and_last_billed_month_of_an_office(self):
+        # 실증(태릉): "태릉영업사업소의 10월 수도요금과 8월 수도요금 전체 총계 비교해줘"
+        self.add_bills()
+        out = self.billing(office='동부영업사업소', start_month='2026-08', end_month='2026-10')
+        self.assertEqual([(m['month_label'], m['billed_won'], m['bill_count']) for m in out['months']],
+                         [('2026년 8월', 157000, 3), ('2026년 9월', None, 0), ('2026년 10월', 168300, 2)])
+        self.assertEqual((out['scope']['label'], out['scope']['meter_count']), ('동부', 5))   # 권한 안의 삭제하지 않은 계량기(꺼 둔 것 포함)
+        self.assertEqual((out['total']['billed_won'], out['total']['billed_usage_ton'], out['total']['bill_count'], out['total']['billed_month_count']), (325300, 86, 5, 2))
+        comparison = out['comparison']
+        self.assertEqual((comparison['from_month_label'], comparison['to_month_label'], comparison['change_won'], comparison['change_won_magnitude'],
+                          comparison['change_percent'], comparison['change_percent_text'], comparison['change_direction']),
+                         ('2026년 8월', '2026년 10월', 11300, 11300, 7.2, '+7.2%', '증가'))
+        source = self.tools.sources[-1]
+        self.assertEqual((source['id'], source['kind'], source['href'], source['meter_id']), (out['source_id'], 'bill', None, None))
+        self.assertIn('168,300원', source['summary'])
+        self.assertEqual(self.tools.evidence[out['source_id']]['comparison']['change_won'], 11300)
+        serialized = json.dumps([out, self.tools.sources], ensure_ascii=False)
+        for private in ('000000001', '000000003', '서부', '999999', '888888'):
+            self.assertNotIn(private, serialized)
+
+    def test_billing_defaults_to_the_last_billed_month_and_narrows_to_a_station_or_meter(self):
+        self.add_bills()
+        latest = self.billing()
+        self.assertEqual([(m['month'], m['billed_won']) for m in latest['months']], [('2026-10', 168300)])
+        self.assertIsNone(latest['comparison'])   # 한 달만 보면 비교가 없다
+        self.assertEqual(latest['scope']['label'], '담당 범위 전체')
+        station = self.billing(station='동부신역', start_month='2026-08', end_month='2026-08')
+        self.assertEqual((station['scope']['label'], station['months'][0]['billed_won']), ('동부신역', 7000))
+        ref = self.tools.execute('resolve_station', {'query': '동부역', 'line': None})['matches'][0]['meter_ref']
+        meter = self.billing(meter_ref=ref, station='동부역', start_month='2026-08', end_month='2026-10')
+        self.assertEqual([m['billed_won'] for m in meter['months']], [100000, None, 120000])
+
+    def test_billing_rejects_offices_outside_the_scope_bad_months_and_empty_scopes(self):
+        self.add_bills()
+        outside = self.billing(office='서부')
+        self.assertEqual((outside['code'], outside['offices']), ('office_not_found', ['동부']))   # 권한 밖 사업소는 이름도 알려 주지 않는다
+        self.assertEqual(self.billing(start_month='2026-13')['code'], 'validation_error')
+        self.assertEqual(self.billing(start_month='2026-10', end_month='2026-08')['code'], 'validation_error')
+        self.assertEqual(self.billing(start_month='2020-01', end_month='2026-10')['code'], 'result_too_large')
+        with db.connect() as c:
+            c.execute('DELETE FROM bills')
+        self.assertEqual(self.billing()['code'], 'no_bills')
+        empty = self.billing(start_month='2026-10', end_month='2026-10')   # 달을 정하면 청구서가 없다는 사실을 답할 수 있다
+        self.assertEqual((empty['months'][0]['bill_count'], empty['total']['billed_won']), (0, None))
+
     def test_decrease_facts_include_signed_values_magnitudes_and_direction(self):
         data = self.store.snapshot()
         data['risk']['000000001'] = [{'date': '2026-10-20', 'actual': 7, 'pred': 24.504,

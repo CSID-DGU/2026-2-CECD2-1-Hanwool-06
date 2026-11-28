@@ -248,6 +248,38 @@ class ChatApiTest(unittest.TestCase):
             context = json.loads(c.execute('SELECT context FROM chat_conversations').fetchone()[0])
             self.assertEqual(context['date'], '2026-08-30')
 
+    def test_api_billing_question_about_an_office_compares_two_months_from_the_bills_in_the_database(self):
+        # 실증(태릉)의 실제 질문. 청구서는 NCP 스냅샷이 아니라 통계 화면이 읽는 서버 DB에서 읽는다.
+        self.run_patch.stop()
+        with db.connect() as c:
+            c.execute("UPDATE offices SET name='태릉영업사업소' WHERE id='east'")
+            for period, paid in (('2026-08', 1100000), ('2026-10', 1234560)):
+                c.execute('INSERT INTO bills(id,meter_id,period,gubun,payload,source) VALUES(?,?,?,?,?,?)',
+                          (f'private-meter:{period}:정기분', 'private-meter', period, '정기분', json.dumps({'ym': period, '사용량': 30, '납부금액': paid}), 'test'))
+        classified = {'domain': 'IN_SCOPE', 'intent': 'BILLING', 'stations': [], 'line': None, 'date': None,
+                      'start_date': None, 'end_date': None, 'needs_clarification': False}
+        call = {'type': 'function_call', 'name': 'get_billing', 'call_id': 'call_bill', 'arguments': json.dumps(
+            {'meter_ref': None, 'station': None, 'line': None, 'office': '태릉영업사업소', 'start_month': '2026-08', 'end_month': '2026-10'})}
+        text = '태릉영업사업소의 2026년 10월 청구 요금은 1,234,560원으로 2026년 8월 1,100,000원보다 134,560원(+12.2%) 많습니다.'
+        replies = [SimpleNamespace(output_text=json.dumps(classified), output=[], status='completed'),
+                   SimpleNamespace(output_text='', output=[call], status='completed'),
+                   SimpleNamespace(output_text=json.dumps({'answer': text, 'source_ids': ['s1'], 'is_hypothesis': False}), output=[], status='completed')]
+        sent = []
+        def create(**kwargs):
+            sent.append(json.loads(json.dumps(kwargs)))
+            return replies.pop(0)
+        chat_agent.OpenAI.return_value.responses.create.side_effect = create
+        with patch('back.rag.tools.RemoteStore', return_value=Mock()) as store:
+            response = self.post('태릉영업사업소의 10월 수도요금과 8월 수도요금 전체 총계 비교해줘')
+            self.assertEqual(response.status_code, 200, response.text)
+            store.return_value.snapshot.assert_not_called()
+        self.assertEqual((response.json()['answer'], response.json()['intent']), (text, 'BILLING'))
+        self.assertEqual([(source['kind'], source['href'], source['label']) for source in response.json()['sources']],
+                         [('bill', None, '태릉영업사업소 청구 요금 2026-08~2026-10')])
+        self.assertIn('2026년 10월 1,234,560원 (+12.2%)', response.json()['sources'][0]['summary'])
+        for private in ('private-customer', 'private-meter'):
+            self.assertNotIn(private, json.dumps(sent, ensure_ascii=False))
+
     def test_a_typed_customer_number_pins_that_meter_and_stays_out_of_the_model_and_the_stored_history(self):
         # 실증(동대문): "을지로4가5역(고객번호 000000071)의 사용량"에 역과 날짜를 다시 물었다. 고객번호는 서버가 담당 범위의 계량기로 바꾼다.
         self.run_patch.stop()

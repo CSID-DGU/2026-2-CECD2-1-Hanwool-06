@@ -118,6 +118,7 @@ test("chat streams fixed progress stages, then the checked answer, with session 
 test("chat stage codes map only to fixed Korean labels", () => {
   assert.equal(chatStageText("classify"), "질문 해석 중…");
   assert.equal(chatStageText("web"), "웹 검색 중…");
+  assert.equal(chatStageText("bill"), "청구서 확인 중…");
   assert.equal(chatStageText("compare"), "자료 비교·답변 구성 중…");
   for (const stage of [null, undefined, "constructor", "__proto__", "<b>"]) assert.equal(chatStageText(stage), "질문 보내는 중…");
 });

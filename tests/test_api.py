@@ -1024,6 +1024,27 @@ class ApplicationTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual([(r['office_id'], r['line'], r['usage_ton']) for r in response.json()['rows']], [('동부', None, 5), ('동부', '2', 20), ('서부', '2', 20)])
 
+    def test_chat_billing_totals_follow_the_same_rules_as_the_statistics_screen(self):
+        # 실증(태릉): "태릉영업사업소의 10월 수도요금과 8월 수도요금 비교"에 챗봇이 답하지 못했다. 챗봇의 요금 합계는 통계 화면과 같아야 한다.
+        from back.rag.tools import ChatTools
+        self.login()
+        with db.connect() as c:
+            bill = lambda meter, period, payload: c.execute('INSERT INTO bills(id,meter_id,period,gubun,payload,source) VALUES(?,?,?,?,?,?)',
+                                                         (f'{meter}:{period}:정기분', meter, period, '정기분', json.dumps(payload), 'test'))
+            bill('000000001', '2026-10', {'ym': '2026-10', '부과금액': 150000, '총사용량': 40, 'summary_only': True})   # 납부금액이 없으면 부과금액
+            c.execute('INSERT INTO meters(id,provider,customer_number,station_id,office_id,display_name,line,active,daily_enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                      ('000000003', 'arisu', '000000003', '동부역', '동부', '동부역 옛 계량기', '2', 0, 1, db.now(), db.now()))
+            bill('000000003', '2026-10', {'ym': '2026-10', '사용량': 5, '납부금액': 20000})   # 꺼 둔 계량기의 지난 청구서도 그달 요금이다
+        stats = {row['month']: row for row in self.client.get('/api/stats', params={'office_id': '동부', 'start': '2026-08-01', 'end': '2026-10-31'}).json()['rows']}
+        result = ChatTools(None, store=Mock()).execute('get_billing', {'meter_ref': None, 'station': None, 'line': None, 'office': '동부',
+                                                                       'start_month': '2026-08', 'end_month': '2026-10'})
+        self.assertEqual([(m['month'], m['billed_won'], m['billed_usage_ton'], m['bill_count']) for m in result['months']],
+                         [('2026-08', 123000, 32, 1), ('2026-09', None, None, 0), ('2026-10', 170000, 45, 2)])
+        for month in result['months']:
+            if month['bill_count']:
+                self.assertEqual((month['billed_won'], month['billed_usage_ton'], month['bill_count'], month['summary_bill_count']),
+                                 tuple(stats[month['month']][key] for key in ('billed_won', 'billed_usage_ton', 'bill_count', 'summary_bill_count')))
+
     def test_detailed_groundwater_bill_does_not_become_zero_water_usage(self):
         self.login()
         with db.connect() as c:
