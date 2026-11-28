@@ -15,7 +15,7 @@ export function dateValue(raw) {
   return time;
 }
 
-export const numberValue = (raw) => (typeof raw === "number" && Number.isFinite(raw) ? raw : null);
+const numberValue = (raw) => (typeof raw === "number" && Number.isFinite(raw) ? raw : null);
 
 export function splitSortKey(sortKey, fallback = "") {
   const [column = "", direction = "asc"] = String(sortKey || fallback).split("-");

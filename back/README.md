@@ -11,7 +11,7 @@
 운영 API와 수집기는 같은 비공개 `APP_DATA_DIR`와 SQLite DB를 사용합니다.
 수집 원본·완성 스냅샷은 웹 정적 폴더나 데이터 Git 브랜치에 게시하지 않습니다.
 
-이전 분석·크롤러·ETL 및 저장된 실험 결과는 [`archive/`](../archive/README.md)에 있습니다.
+이전 분석·크롤러·ETL 및 저장된 실험 결과는 이 저장소에 들어 있지 않습니다.
 현재 `ml/lightgbm/` 모델 코드와 `scripts/dataset_etl/build_clean_dataset.py`의 청구 집계 함수는 계속 사용합니다.
 
 ## 운영 설정과 관리 명령

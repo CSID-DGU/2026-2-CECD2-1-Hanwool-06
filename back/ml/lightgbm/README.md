@@ -8,4 +8,4 @@ LightGBM 기반 사용량 예측 및 이상탐지 모델 코드입니다.
 
 이력 폴더의 `ml_dataset/`(`APP_DATA_DIR/history/ml_dataset/`)은 이전 기준을 그대로 둔 보존 자료라 사용량은 검침일(`날짜` 전날 쓴 물), 승하차는 사용일 기준으로 하루 어긋나 있어, 이 자료로 돌린 결과는 운영 모델과 비교할 수 없습니다. 운영 모델은 갱신이 `APP_DATA_DIR/dataset/`에 만든 자료를 쓰므로, 같은 자료로 시험하려면 그 폴더의 `config.yaml`을 `--config`로 넘깁니다.
 
-이전 `results/`는 [`archive/back/ml/lightgbm/results/`](../../../archive/back/ml/lightgbm/results/)에 보관했습니다. 초기 앱의 위험도 자료는 `APP_DATA_DIR/history/app_seed/risk/test_anomalies.csv`에 별도로 유지합니다.
+이전 `results/`는 이 저장소에 들어 있지 않습니다. 초기 앱의 위험도 자료는 `APP_DATA_DIR/history/app_seed/risk/test_anomalies.csv`에 별도로 유지합니다.

@@ -1,8 +1,7 @@
 # Private collection and model refresh
 
 This directory contains the active pipelines. Retired collectors, ETL scripts and
-saved experiments are catalogued in [`archive/README.md`](../../archive/README.md).
-Archived files are not runtime inputs. The initial risk dataset is maintained at
+saved experiments are not part of this repository and are not runtime inputs. The initial risk dataset is maintained at
 `APP_DATA_DIR/history/app_seed/risk/test_anomalies.csv`; new model results belong to `APP_DATA_DIR/model`.
 
 All collection uses registered contracts from the application database. Archived and

@@ -25,7 +25,7 @@ const NAME_HINTS = { asc: "가나다순, 누르면 반대로", desc: "가나다 
 const rowOrder = (a, b) => compareText(a.month, b.month) || compareText(a.office_name, b.office_name) || compareText(a.line, b.line)
   || compareText(a.station_name, b.station_name) || compareText(a.meter_name, b.meter_name);
 
-export function meterOption(meter) {
+function meterOption(meter) {
   return { value: String(meter.id), keywords: `${meter.customer_number} ${meter.station_name} ${meter.display_name || ""}`,
            label: `${meter.station_name} ${meter.line ? `${meter.line}호선 ` : ""}${meter.display_name || "기본 계량기"} (${meter.customer_number})` };
 }

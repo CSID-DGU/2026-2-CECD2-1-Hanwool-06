@@ -39,7 +39,7 @@ export function buildDashboard(data) {
 // 계량기 목록 정렬 키: "<열>-asc|desc". 열: name(역명) · date(기준일) · usage(일 사용량) · delta(예측 대비) · amount(납부금액, 청구 확인만).
 // 기준일은 일일 관제에서는 사용량 날짜(없으면 분석일), 청구 확인에서는 최근 청구월이다. 숫자·날짜 열은 처음 누르면 큰 값·최신이 먼저다.
 export const defaultSort = "name-asc";
-export const sortDefaults = { name: "asc", date: "desc", usage: "desc", delta: "desc", amount: "desc" };
+const sortDefaults = { name: "asc", date: "desc", usage: "desc", delta: "desc", amount: "desc" };
 export const nextSort = (current, column) => nextSortKey(current, column, sortDefaults);
 
 // 실제 날짜로 비교할 수 있는 시각(ms). 비어 있거나 YYYY-MM(-DD) 형식이 아니면 null.

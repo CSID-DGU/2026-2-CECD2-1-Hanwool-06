@@ -12,4 +12,4 @@
 
 같은 고객 폴더의 `statuses.json`에는 날짜별 검침 상태와 검침 시각을 모읍니다. 위험도 달력은 검침 상태가 정상이 아닌 날 모서리에 빨간 점을 찍고, 그날을 고르면 `계량기 장애`·`통신 장애` 등 아리수 원문 상태를 보여 줍니다. 과거의 장애를 지금 상태로 바꾸지 않습니다.
 
-이전 `detector.py`는 [`archive/back/pipelines/daily_water/`](../../../archive/back/pipelines/daily_water/)에 보관했습니다. 현재 이상 탐지는 `back/ml/lightgbm/` 모델을 사용합니다.
+이전 `detector.py`는 이 저장소에 들어 있지 않습니다. 현재 이상 탐지는 `back/ml/lightgbm/` 모델을 사용합니다.

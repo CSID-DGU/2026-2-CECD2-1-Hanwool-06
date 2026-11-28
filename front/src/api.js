@@ -71,7 +71,7 @@ function failure(status, path, data) {
   return error;
 }
 // 물샘이 스트림(text/event-stream)을 읽는다. 진행 단계(progress)는 onProgress로 넘기고, 답(result)이나 오류(error) 사건을 돌려준다.
-export async function readChatStream(body, onProgress) {
+async function readChatStream(body, onProgress) {
   if (!body?.getReader) throw new Error("답변을 받지 못했습니다. 다시 시도해 주세요.");
   const reader = body.getReader();
   const decoder = new TextDecoder();
