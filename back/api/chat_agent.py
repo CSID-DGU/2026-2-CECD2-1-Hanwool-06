@@ -398,7 +398,7 @@ COUNT_FIELDS = ('match_count', 'matched_day_count', 'station_count', 'returned_c
 # 공백은 {0,2}까지만 본다. \s*를 잇달아 쓰면 공백이 긴 답에서 되추적이 폭증해 서버가 멈춘다.
 _S = r'\s{0,2}'
 _QUOTE = r'[\'"‘’“”]?'
-_UNIT = r'\s?(?:곳|개|건|개소)'
+_UNIT = r'\s?(?:곳|개|건|개소|대)'   # '대': 계량기를 세는 말(실제 모델 시험에서 "주의 1대"로 쓴 답이 건수로 읽히지 않았다)
 _FILLER = rf'(?:(?:모두|전부|현재){_S})?'   # '모두 안전'은 위의 값 규칙으로 전부 맞는지 본다
 _ARISU_BASIS = rf'(?:\(?{_S}\d{{4}}-\d{{2}}-\d{{2}}(?:\s{{1,2}}\d{{1,2}}(?::\d{{2}}|시))?{_S}기준{_S}\)?{_S})?'   # '2026-10-24 00:00 기준'이 끼어도 된다
 ARISU_LEAK = re.compile(rf'아리수(?:는|은|의|에서)?{_S}(?:원격{_S}검침{_S}(?:\(실시간\){_S})?)?(?:표시{_S})?(?:기준(?:으로)?{_S})?'
@@ -406,8 +406,8 @@ ARISU_LEAK = re.compile(rf'아리수(?:는|은|의|에서)?{_S}(?:원격{_S}검�
                         + _ARISU_BASIS + _FILLER + _QUOTE + r'((?:안전|주의|경고)(?:\s?[·,/와과및]\s?(?:안전|주의|경고))*)' + _QUOTE   # '주의·경고'도 아리수 라벨로 본다
                         # 건수 앞에는 '인 계량기는', '는 계량기 기준' 같은 정해진 말만 온다. 다른 말이 끼면 건수로 보지 않고 일반 검사에 남긴다.
                         + rf'(?:(?:인|이|은|는|가|로)?\s?(?:표시(?:된)?\s?)?(?:계량기|곳|역)?(?:\s?기준)?(?:\s?(?:은|는|이|가|수는|으로))?\s?(\d+){_UNIT})?'
-                        # '주의 11곳, 경고 0곳'처럼 이어 쓴 라벨·건수도 같은 아리수 집계로 확인한다.
-                        + rf'((?:\s?(?:,|와|과|및)\s?(?:안전|주의|경고)\s?\d+{_UNIT})*)')
+                        # '주의 11곳, 경고 0곳', '주의는 1대, 경고는 0대'처럼 이어 쓴 라벨·건수도 같은 아리수 집계로 확인한다.
+                        + rf'((?:\s?(?:,|와|과|및)\s?(?:안전|주의|경고)(?:은|는|이|가)?\s?\d+{_UNIT})*)')
 ARISU_METER = re.compile(rf'(?:아리수{_S})?(?:계량기|검침){_S}상태{_S}(?:은|는|이|가|도|:)?{_S}' + _ARISU_BASIS + _FILLER + _QUOTE + r'(정상)' + _QUOTE)
 # 장애가 없다는 주장: '통신 장애·계량기 장애 기록은 조회되지 않았습니다', '장애 기록은 없습니다', '검침 장애 0회'.
 # '있었고'·쉼표처럼 다른 말로 넘어가면 그 뒤의 부정은 이 장애를 말한 것이 아니다. '확인할 수 없다', '영향을 줬는지는 확인되지
@@ -622,7 +622,7 @@ def _without_arisu_claims(text, facts, names=()):
         labels, count = set(re.findall(r'안전|주의|경고', match[1])), match[2]
         stations, before = _claim_stations(text, match.start(), match.end(), names)
         counted = ([(labels, int(count))] if count is not None else []) + [
-            ({label}, int(number)) for label, number in re.findall(r'(안전|주의|경고)\s?(\d+)', match[3])]
+            ({label}, int(number)) for label, number in re.findall(r'(안전|주의|경고)(?:은|는|이|가)?\s?(\d+)', match[3])]
         # 건수는 인용한 아리수 집계(leak_status_counts)의 그 라벨 건수(여럿이면 합)여야 한다. 앞에서 역을 말했으면 그 역의 집계로만 본다.
         scoped = [s['leak_status_counts'] for s in summaries if not (stations and before) or s.get('station') in stations]
         for named, number in counted:

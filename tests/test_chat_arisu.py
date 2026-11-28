@@ -285,6 +285,18 @@ class ArisuAnswerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Arisu count'):   # 계량기 행만으로는 아리수 건수를 확인할 수 없다
             self.check('아리수 누수위험 안전 1곳입니다.', {'s1': arisu}, ['s1'])
 
+    def test_arisu_counts_written_with_the_meter_counter_or_particles_are_checked_against_the_summary(self):
+        # 실제 모델 시험(gpt-6.2-sol): "주의는 1대, 안전은 3대, 경고는 0대"처럼 계량기를 '대'로 세거나 조사를 붙인 답이 건수로 읽히지 않아
+        # 두 번 탈락하고 서버가 근거를 직접 보여 줬다. 이런 표기도 아리수 집계의 건수로 확인한다(맞으면 통과, 다르면 거부).
+        summary = {'leak_status_counts': {'안전': 3, '주의': 1, '경고': 0}, 'match_count': 0}
+        for text in ('아리수 누수위험 주의 1대, 안전 3대, 경고 0대입니다.', '아리수 누수위험 주의는 1대, 안전은 3대, 경고는 0대입니다.',
+                     '아리수 누수위험은 주의 1대, 안전 3대, 경고 0대입니다.'):
+            with self.subTest(text=text):
+                self.assertEqual(self.check(text, {'s3': summary}, ['s3'], 'ANOMALY_SEARCH'), text)
+        for text in ('아리수 누수위험 주의 1대, 안전 3대, 경고 2대입니다.', '아리수 누수위험 주의는 4대, 경고는 0대입니다.'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.check(text, {'s3': summary}, ['s3'], 'ANOMALY_SEARCH')
+
     def test_arisu_claims_must_match_the_cited_arisu_values(self):
         # 보안 재검토 N1: 아리수 근거와 다른 아리수 주장은 LightGBM 근거로 넘기지 않고 거부한다. 문장에 역 이름이 있으면 그 역 값과 맞춘다.
         warn = {'station': '동부역', 'arisu_leak_status': '경고', 'arisu_meter_status': '통신 장애'}
